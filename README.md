@@ -50,6 +50,10 @@ write_xml_section(dev, PARVIEW_CONNECTORPARAM, channel_path(3), compose_xml(sp))
 measure(dev, 3)                                # connector 3, signal 1, physical units (NaN if open)
 measure_all(dev)
 
+# LEDs: 0 = module, 1..n = connectors
+flash_led(dev, 3; color = :orange, duration = 5)   # blink, then back to normal
+set_led_mode(dev, 0, :green); set_led_mode(dev, 0, :normal)
+
 # continuous acquisition
 sub = subscribe(dev, [signal_path(c) for c in 1:4])   # blocksize = 10000 bytes per signal
 blocks = read_block(sub)                       # Vector{SignalBlock}, values in host order

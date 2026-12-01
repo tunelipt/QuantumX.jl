@@ -158,6 +158,14 @@ end
     @test isnan(Q._nan_invalid(INVALID_MARKER)) && Q._nan_invalid(2.5) == 2.5
 end
 
+@testset "LED modes" begin
+    @test Q._led_mode(:normal) == 0 && Q._led_mode(:green) == 1
+    @test Q._led_mode(:orange) == 2 && Q._led_mode(:red) == 3 && Q._led_mode(3) == 3
+    @test_throws ArgumentError Q._led_mode(:blue)
+    @test_throws ArgumentError Q._led_mode(4)
+    @test_throws ArgumentError flash_led(UInt64(0), 0; color = :normal)
+end
+
 if haskey(ENV, "QUANTUMX_TEST_IP")
     include("hardware.jl")
 end

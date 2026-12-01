@@ -265,8 +265,61 @@ set_zero(dev::DeviceLike, connector::Integer, channel::Integer = 1; target::Unio
     target === nothing ? (@qx L.HBM_XCTRL_SetZero(uuid(dev), UInt32(connector), UInt32(channel))) :
                          (@qx L.HBM_XCTRL_SetZeroWithTarget(uuid(dev), UInt32(connector), UInt32(channel), Float64(target)))
 
-"Set the mode of an LED (`HBM_XCTRL_SetLedMode`)."
-set_led_mode(dev::DeviceLike, led::Integer, mode::Integer) = @qx L.HBM_XCTRL_SetLedMode(uuid(dev), UInt32(led), UInt32(mode))
+"LED modes of `HBM_XCTRL_SetLedMode`, by name."
+const LED_MODES = (normal = 0, green = 1, orange = 2, red = 3)
+
+function _led_mode(mode::Symbol)
+    haskey(LED_MODES, mode) ||
+        throw(ArgumentError("LED mode must be one of $(join(keys(LED_MODES), ", ")), got :$mode"))
+    return LED_MODES[mode]
+end
+function _led_mode(mode::Integer)
+    0 <= mode <= 3 || throw(ArgumentError("LED mode must be 0..3, got $mode"))
+    return mode
+end
+
+"""
+    set_led_mode(dev, led, mode)
+
+Set the operating mode of an LED (`HBM_XCTRL_SetLedMode`). `led` is `0` for the module
+LED and `1..n` for the connector LEDs. `mode` is `:normal` (`0`, the LED shows the status
+again), or blinking `:green` (`1`), `:orange` (`2`) or `:red` (`3`).
+
+The LED keeps blinking until it is set back to `:normal`; see [`flash_led`](@ref).
+"""
+set_led_mode(dev::DeviceLike, led::Integer, mode::Union{Symbol,Integer}) =
+    @qx L.HBM_XCTRL_SetLedMode(uuid(dev), UInt32(led), UInt32(_led_mode(mode)))
+
+"""
+    flash_led(dev, led = 0; color = :green, duration = 5)
+
+Make an LED blink for `duration` seconds and then set it back to `:normal`, e.g. to find a
+module or connector. `led = 0` is the module LED, `1..n` the connector LEDs; `led` can
+also be a collection of LEDs that blink together. `color` is `:green`, `:orange` or
+`:red`. The LEDs are reset even if the wait is interrupted (Ctrl-C).
+"""
+function flash_led(dev::DeviceLike, led = 0; color::Symbol = :green, duration::Real = 5)
+    color === :normal && throw(ArgumentError("color must be :green, :orange or :red"))
+    mode = _led_mode(color)
+    leds = collect(Int, led)
+    done = Int[]
+    try
+        for l in leds
+            set_led_mode(dev, l, mode)
+            push!(done, l)
+        end
+        sleep(duration)
+    finally
+        for l in done
+            try
+                set_led_mode(dev, l, :normal)
+            catch e
+                @warn "could not reset LED $l" exception = e
+            end
+        end
+    end
+    return nothing
+end
 
 "Restart a module (`HBM_XSYS_DoRestartSystem`)."
 restart(dev::DeviceLike; cold::Bool = false, use_udp::Bool = false) = @qx L.HBM_XSYS_DoRestartSystem(uuid(dev), cold, use_udp)

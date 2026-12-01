@@ -25,6 +25,7 @@ examples/acquire_rate.jl     set output rate, record N s, CSV, restore rates
 examples/acquire_filter.jl   same with configurable filter (CLI options), restores settings
 examples/print_config.jl     print mode, sensor, signal (rate, filter) and value of all connectors
 examples/configure.jl        configure one connector (sensor, scaling, rate, filter), save/restore
+examples/flash_leds.jl       blink module/connector LEDs (flash_led), or walk through all
 ```
 
 The HBM SDK is **not** part of this repository (HBM license). It is expected in the sibling folder
@@ -132,6 +133,10 @@ Two layers:
 - `HBM_XUTIL_ComposeSensor` (DLL 1.4.0.1) always writes `<PhysUnitUsr>V</PhysUnitUsr>`, whatever the struct
   holds; `examples/configure.jl` clears it (the unit is given by `PhysUnit`). Writing a saved channel XML back
   (`read_xml_section`/`write_xml_section` of `channel_path(c)`) restores a connector exactly (2026-11-27).
+- LEDs (`set_led_mode`, `flash_led`, `examples/flash_leds.jl`; added 2026-12-01): `HBM_XCTRL_SetLedMode` LED 0 =
+  module, 1..n = connectors; modes 0 normal, 1 green, 2 orange, 3 red blinking. 2026-12-01: accepted by three
+  modules (192.168.0.217–219; module LED, connectors 1–8, setting a non-blinking LED to normal); whether the
+  LED numbers match the connectors was not checked visually yet.
 - **Not yet verified with hardware**: the values/layout of asynchronous data formats
   (assumed `[NTP timestamp][value]`; the test only checks that a block arrives). A CAN `AsyncSignal`
   subscribed on its own is accepted and reports `0x5C` (FLOAT_ASYNC → `SignalBlock{Float32}`), but delivered
