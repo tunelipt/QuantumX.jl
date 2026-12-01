@@ -150,6 +150,15 @@ Two layers:
   then ERR_TRANS_REQ_TIMEOUT / ERR_TCP_CONNECT_FAILED). `subscribe` now refuses `bufsize > MEASVALBLOCKSIZELIMIT`
   (ArgumentError); the example uses ~1 s blocks, ≤ 1 MB per module. 3 × 60 s at 8 × 3 × 19200 Hz then ran clean.
   These MX840s accept 19200 Hz here, unlike the 2400 Hz cap probed on 2026-11-19 (reason not checked; filter settings?).
+- **Polling async blocks** (2026-12-01, for DAQQuantumX.jl): `HBM_XCOM_Async_ReadData_Timeout` returns
+  `ERR_EVFLG_TIMEOUT` (not `ERR_EVFLG_PTHREADS`) while a block has not arrived; `wait_block(sub; timeout_ms)` and the
+  wrapper's length bookkeeping (`async_pending`) now use it — before, a timed-out poll freed the length the DLL
+  still writes. The DLL can also report completion (rc 0) just before it stores the length (~1 in 400 polled blocks,
+  3 × 8 signals × 2400 Hz → length 0, `GetDaqHeader` fails); `async_len` waits up to 100 ms for a non-zero length.
+  Afterwards 5237 polled blocks / 30 s decoded without failures or time stamp gaps. Request handles are slot numbers
+  (0, 1, 2, …) reused across modules.
+- 2026-12-01 afternoon: the slaves' connectors had a 5 Hz Bessel lowpass and refused 19200 Hz (stay at 2400 Hz,
+  `WARN_PAR_PARSING`), the master (2000 Hz cutoff) accepted it.
 - LEDs (`set_led_mode`, `flash_led`, `examples/flash_leds.jl`; added 2026-12-01): `HBM_XCTRL_SetLedMode` LED 0 =
   module, 1..n = connectors; modes 0 normal, 1 green, 2 orange, 3 red blinking. 2026-12-01: accepted by three
   modules (192.168.0.217–219; module LED, connectors 1–8, setting a non-blinking LED to normal); whether the

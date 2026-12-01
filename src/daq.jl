@@ -322,7 +322,7 @@ function wait_block(sub::Subscription; timeout_ms::Union{Nothing,Integer} = noth
     h === nothing && error("no asynchronous request pending")
     rc, rxlen = timeout_ms === nothing ? L.HBM_XCOM_Async_ReadData(h) :
                                          L.HBM_XCOM_Async_ReadData_Timeout(h, UInt32(timeout_ms))
-    if rc == ERR_EVFLG_PTHREADS && timeout_ms !== nothing
+    if rc == ERR_EVFLG_TIMEOUT && timeout_ms !== nothing     # not arrived yet (verified 2026-12-01)
         return nothing
     end
     _set_pending!(sub, nothing)

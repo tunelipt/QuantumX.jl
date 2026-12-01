@@ -149,16 +149,30 @@ using fnRequestDebugInfo = int(WINAPI*)(UINT64, UINT32, char*, char*, char*, cha
 std::mutex g_async_mutex;
 std::map<UINT32, std::unique_ptr<UINT32>> g_async_len;
 
+// A timed-out wait returns ERR_EVFLG_TIMEOUT (verified 2026-12-01); the request is still
+// pending then and the DLL will write the length later, so the entry must stay.
+bool async_pending(INT32 rc) { return rc == ERR_EVFLG_TIMEOUT || rc == ERR_EVFLG_PTHREADS; }
+
 UINT32 async_len(UINT32 handle, bool erase)
 {
-  std::lock_guard<std::mutex> lock(g_async_mutex);
-  auto it = g_async_len.find(handle);
-  if (it == g_async_len.end())
-    return 0;
-  UINT32 len = *it->second;
-  if (erase)
+  std::unique_ptr<UINT32> p;
+  {
+    std::lock_guard<std::mutex> lock(g_async_mutex);
+    auto it = g_async_len.find(handle);
+    if (it == g_async_len.end())
+      return 0;
+    if (!erase)
+      return *it->second;
+    p = std::move(it->second);
     g_async_len.erase(it);
-  return len;
+  }
+  // The DLL can report completion just before it stores the length (seen 2026-12-01:
+  // rc 0 and length 0 in ~1 of 400 polled blocks, 3 modules × 8 signals × 2400 Hz).
+  // A complete block always holds at least a 24-byte header, so wait for the length.
+  volatile UINT32* len = p.get();
+  for (int i = 0; i < 100 && *len == 0; ++i)
+    Sleep(1);
+  return *len;
 }
 
 // ----------------------------------------------- layout information for tests
@@ -544,11 +558,11 @@ JLCXX_MODULE define_julia_module(jlcxx::Module& mod)
   // rc, rxlen = HBM_XCOM_Async_ReadData(handle)
   mod.method("HBM_XCOM_Async_ReadData", [](UINT32 handle) {
     INT32 rc = HBM_XCOM_Async_ReadData(handle);
-    return make_tuple(int(rc), async_len(handle, rc != ERR_EVFLG_PTHREADS));
+    return make_tuple(int(rc), async_len(handle, !async_pending(rc)));
   });
   mod.method("HBM_XCOM_Async_ReadData_Timeout", [](UINT32 handle, UINT32 timeout_ms) {
     INT32 rc = HBM_XCOM_Async_ReadData_Timeout(handle, timeout_ms);
-    return make_tuple(int(rc), async_len(handle, rc != ERR_EVFLG_PTHREADS));
+    return make_tuple(int(rc), async_len(handle, !async_pending(rc)));
   });
   mod.method("HBM_XCOM_ScanFirewireSegment", []() {
     auto list = std::make_unique<stDeviceList>();
