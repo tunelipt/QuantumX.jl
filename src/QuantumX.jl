@@ -24,25 +24,48 @@ function wrapper_abi()
     return "julia-$(VERSION.major).$(VERSION.minor)-cxxwrap-$(v.major).$(v.minor)"
 end
 
-# deps/deps.jl (written by deps/build.jl) defines libquantumx_wrap, QX_SDK_DIR and
-# QX_WRAPPER_ABI. Without it (package not built yet, e.g. a fresh clone that Pkg.instantiate
-# precompiles), the prebuilt wrapper for this Julia is used if there is one.
-const DEPS_FILE = joinpath(@__DIR__, "..", "deps", "deps.jl")
-include_dependency(DEPS_FILE; track_content = false)
-if isfile(DEPS_FILE)
-    include(DEPS_FILE)
+# Which wrapper DLL to load. The package folder may be shared by several Julia versions, so
+# the wrapper is chosen for the running one (ABI tag, see deps/build.jl):
+#   1. the one recorded in deps/deps.jl by the last Pkg.build, if it was for this ABI;
+#   2. one compiled locally into deps/usr/<abi>/;
+#   3. the shipped deps/prebuilt/<abi>/.
+# deps.jl may be missing (fresh clone that Pkg.instantiate precompiles before building, or a
+# package added by URL without a build).
+const DEPS_DIR = normpath(joinpath(@__DIR__, "..", "deps"))
+const DEPS_FILE = joinpath(DEPS_DIR, "deps.jl")
+# Track the deps folder, not deps.jl: a missing file would make every precompile cache stale,
+# while the folder's mtime changes when Pkg.build creates deps.jl.
+@static if VERSION >= v"1.11"
+    include_dependency(DEPS_DIR; track_content = false)
 else
-    const QX_WRAPPER_ABI = wrapper_abi()
-    const libquantumx_wrap = normpath(joinpath(@__DIR__, "..", "deps", "prebuilt", QX_WRAPPER_ABI, "libquantumx_wrap.dll"))
-    const QX_SDK_DIR = normpath(joinpath(@__DIR__, "..", "..", "QuantumX Low-level API"))
-    isfile(libquantumx_wrap) ||
-        error("QuantumX is not built and there is no prebuilt wrapper for $QX_WRAPPER_ABI. " *
-              "Run `using Pkg; Pkg.build(\"QuantumX\")` with a 32-bit Julia (needs the HBM SDK and MinGW g++).")
+    include_dependency(DEPS_DIR)
 end
+isfile(DEPS_FILE) && include_dependency(DEPS_FILE)
 
-QX_WRAPPER_ABI == wrapper_abi() ||
-    error("QuantumX's wrapper was set up for $QX_WRAPPER_ABI but this is $(wrapper_abi()). " *
-          "Run `using Pkg; Pkg.build(\"QuantumX\")`.")
+const QX_WRAPPER_ABI = wrapper_abi()
+const libquantumx_wrap, QX_SDK_DIR = let
+    # read the `const NAME = "string"` lines of deps.jl without evaluating it (evaluating into
+    # another module is not allowed during precompilation)
+    deps = Dict{Symbol,String}()
+    if isfile(DEPS_FILE)
+        for ex in Meta.parseall(read(DEPS_FILE, String)).args
+            ex isa Expr && ex.head === :const && ex.args[1] isa Expr && ex.args[1].head === :(=) &&
+                ex.args[1].args[2] isa String && (deps[ex.args[1].args[1]] = ex.args[1].args[2])
+        end
+    end
+    get(name, default) = Base.get(deps, name, default)
+    sdk = get(:QX_SDK_DIR, normpath(joinpath(DEPS_DIR, "..", "..", "QuantumX Low-level API")))
+    candidates = String[]
+    get(:QX_WRAPPER_ABI, "") == QX_WRAPPER_ABI && push!(candidates, get(:libquantumx_wrap, ""))
+    push!(candidates, joinpath(DEPS_DIR, "usr", QX_WRAPPER_ABI, "libquantumx_wrap.dll"),
+          joinpath(DEPS_DIR, "prebuilt", QX_WRAPPER_ABI, "libquantumx_wrap.dll"))
+    i = findfirst(isfile, candidates)
+    i === nothing &&
+        error("No QuantumX wrapper for $QX_WRAPPER_ABI (prebuilt ones: " *
+              join(readdir(joinpath(DEPS_DIR, "prebuilt")), ", ") * "). Run `using Pkg; Pkg.build(\"QuantumX\")` " *
+              "with a 32-bit Julia to compile one (needs the HBM SDK and MinGW g++).")
+    candidates[i], sdk
+end
 
 """
     hbm_dll_dir() -> String

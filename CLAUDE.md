@@ -9,8 +9,8 @@ Repository: https://github.com/tunelipt/QuantumX.jl
 All paths below are relative to this package folder.
 
 ```
-deps/build.jl                uses deps/prebuilt/<abi>/ or compiles the wrapper → deps/usr/bin/, writes deps/deps.jl
-deps/prebuilt/<abi>/         shipped wrapper DLL (julia-1.13-cxxwrap-0.14): no compiler/SDK headers needed
+deps/build.jl                uses deps/prebuilt/<abi>/ or compiles the wrapper → deps/usr/<abi>/, writes deps/deps.jl
+deps/prebuilt/<abi>/         shipped wrapper DLLs (julia-1.10/1.13-cxxwrap-0.14): no compiler/SDK headers needed
 deps/src/quantumx_wrap.cpp   CxxWrap bindings of all 125 API functions
 gen/generate.jl              regenerates src/generated/{enums,errors}.jl from the SDK headers
 src/QuantumX.jl              module, DLL loading, LibQX submodule, layout check, exports
@@ -39,7 +39,7 @@ the two runtime DLLs (`HBM_QX_Framework.dll`, `pthreadVC2.dll`) in `QUANTUMX_SDK
 
 - **32-bit Julia** (required): `HBM_QX_Framework.dll` is 32 bit. Install with `juliaup add release~x86`
   and always run `julia +release~x86`. A 64-bit Julia cannot load the DLL.
-- **Compiler** (only to build the wrapper; a prebuilt one for Julia 1.13 + libcxxwrap_julia 0.14 is in
+- **Compiler** (only to build the wrapper; prebuilt ones for Julia 1.10 and 1.13 + libcxxwrap_julia 0.14 are in
   `deps/prebuilt/`): MSYS2 `C:\msys64\mingw32\bin\g++.exe` (i686; `pacman -S mingw-w64-i686-gcc`).
   Override with `QUANTUMX_CXX`. `QUANTUMX_BUILD_FROM_SOURCE=1` forces compiling; `QUANTUMX_UPDATE_PREBUILT=1`
   also copies the result (stripped, ~1.7 MB) into `deps/prebuilt/<abi>/` — commit it for a new Julia/libcxxwrap

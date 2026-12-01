@@ -7,7 +7,7 @@
 # `QuantumX.load_hbm_dll`.
 #
 # Otherwise (or with QUANTUMX_BUILD_FROM_SOURCE=1) the wrapper is compiled from
-# deps/src/quantumx_wrap.cpp into deps/usr/bin/libquantumx_wrap.dll. This needs
+# deps/src/quantumx_wrap.cpp into deps/usr/<abi>/libquantumx_wrap.dll. This needs
 #   * 32-bit Julia (the HBM DLL is 32 bit):          juliaup add release~x86
 #   * 32-bit MinGW-w64 g++ (MSYS2 "mingw32" env):    pacman -S mingw-w64-i686-gcc
 #   * the HBM SDK (headers and HBM_QX_Framework.lib)
@@ -59,7 +59,7 @@ function compile()
     julia_inc = normpath(joinpath(Sys.BINDIR, "..", "include", "julia"))
     julia_lib = normpath(joinpath(Sys.BINDIR, "..", "lib", "libjulia.dll.a"))
     src = joinpath(@__DIR__, "src", "quantumx_wrap.cpp")
-    out = joinpath(@__DIR__, "usr", "bin", "libquantumx_wrap.dll")
+    out = joinpath(@__DIR__, "usr", ABI, "libquantumx_wrap.dll")   # per ABI: several Julia versions may share this folder
     mkpath(dirname(out))
     cmd = `$cxx -std=c++17 -O2 -shared -s -o $out $src
            -I$(joinpath(prefix, "include")) -I$julia_inc -I$SDK

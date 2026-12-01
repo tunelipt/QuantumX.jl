@@ -11,7 +11,7 @@ Julia interface to the **HBM QuantumX low-level API** (`HBM_QX_Framework.dll`), 
 | HBM runtime DLLs | `HBM_QX_Framework.dll` (SDK version 1.4.0.1) and `pthreadVC2.dll` from the HBM QuantumX low-level API SDK; **not included** (HBM license) | put their folder on `PATH` or set `QUANTUMX_SDK_DIR` |
 
 The CxxWrap wrapper (`libquantumx_wrap.dll`) is shipped prebuilt in `deps/prebuilt/` for
-**Julia 1.13 (x86) with CxxWrap 0.17 / libcxxwrap_julia 0.14**, so neither a compiler nor the SDK
+**Julia 1.10 and 1.13 (x86) with CxxWrap 0.17 / libcxxwrap_julia 0.14**, so neither a compiler nor the SDK
 headers are needed:
 
 ```bash
@@ -38,7 +38,7 @@ julia +release~x86 --project=. -e "using Pkg; Pkg.build()"
 ```
 
 `Pkg.build()` uses the prebuilt wrapper when it matches the running Julia; with
-`QUANTUMX_BUILD_FROM_SOURCE=1` it compiles anyway (into `deps/usr/bin/`), and
+`QUANTUMX_BUILD_FROM_SOURCE=1` it compiles anyway (into `deps/usr/<abi>/`), and
 `QUANTUMX_UPDATE_PREBUILT=1` also copies the result into `deps/prebuilt/<abi>/` (to ship a
 wrapper for another Julia version). Rebuild after a CxxWrap update that changes the
 libcxxwrap_julia minor version; loading QuantumX reports a mismatch.
