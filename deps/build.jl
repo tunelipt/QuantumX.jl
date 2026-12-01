@@ -1,17 +1,28 @@
-# Builds the CxxWrap wrapper DLL (deps/usr/bin/libquantumx_wrap.dll).
+# Provides the CxxWrap wrapper DLL and writes deps/deps.jl.
 #
-# Requirements
+# A prebuilt wrapper is shipped in deps/prebuilt/julia-<major.minor>-cxxwrap-<major.minor>/
+# for the Julia and libcxxwrap_julia versions it was compiled with. If one matches the
+# running Julia, it is used and nothing is compiled: then only the HBM runtime DLLs
+# (HBM_QX_Framework.dll, pthreadVC2.dll; not shipped, HBM license) are needed, see
+# `QuantumX.load_hbm_dll`.
+#
+# Otherwise (or with QUANTUMX_BUILD_FROM_SOURCE=1) the wrapper is compiled from
+# deps/src/quantumx_wrap.cpp into deps/usr/bin/libquantumx_wrap.dll. This needs
 #   * 32-bit Julia (the HBM DLL is 32 bit):          juliaup add release~x86
 #   * 32-bit MinGW-w64 g++ (MSYS2 "mingw32" env):    pacman -S mingw-w64-i686-gcc
+#   * the HBM SDK (headers and HBM_QX_Framework.lib)
 #
 # Environment variables (optional)
-#   QUANTUMX_SDK_DIR  folder with HBM_QX_Framework.{h,lib,dll}
-#                     (default: "../../QuantumX Low-level API" next to this package)
-#   QUANTUMX_CXX      path of the i686 g++ (default: C:\msys64\mingw32\bin\g++.exe)
+#   QUANTUMX_SDK_DIR            folder with HBM_QX_Framework.{h,lib,dll}
+#                               (default: "../../QuantumX Low-level API" next to this package)
+#   QUANTUMX_CXX                path of the i686 g++ (default: C:\msys64\mingw32\bin\g++.exe)
+#   QUANTUMX_BUILD_FROM_SOURCE  "1": compile even if a prebuilt wrapper matches
+#   QUANTUMX_UPDATE_PREBUILT    "1": after compiling, copy the DLL into deps/prebuilt/ (maintainers)
 #
 # The C++ runtime (libstdc++/libgcc/winpthread) is linked statically: Julia's 32-bit
 # runtime uses SJLJ exceptions while MSYS2's mingw32 GCC uses DWARF-2, so the wrapper
-# must not load MSYS2's libstdc++-6.dll next to Julia's.
+# must not load MSYS2's libstdc++-6.dll next to Julia's. The wrapper therefore depends
+# only on KERNEL32, msvcrt, libjulia, libcxxwrap_julia and HBM_QX_Framework.
 
 using CxxWrap
 using Libdl
@@ -20,45 +31,63 @@ Sys.WORD_SIZE == 32 || error("QuantumX must be built with a 32-bit Julia (HBM_QX
                              "Install one with `juliaup add release~x86` and run `julia +release~x86`.")
 Sys.iswindows() || error("QuantumX supports Windows only.")
 
+envflag(name) = lowercase(get(ENV, name, "")) in ("1", "true", "yes")
+
 const PKGDIR = normpath(joinpath(@__DIR__, ".."))
 const SDK = normpath(get(ENV, "QUANTUMX_SDK_DIR", joinpath(PKGDIR, "..", "QuantumX Low-level API")))
-const CXX = get(ENV, "QUANTUMX_CXX", raw"C:\msys64\mingw32\bin\g++.exe")
 
-for f in ("HBM_QX_Framework.h", "HBM_QX_Framework.lib", "HBM_QX_Framework.dll", "pthreadVC2.dll")
-    isfile(joinpath(SDK, f)) || error("$f not found in SDK folder $SDK (set ENV[\"QUANTUMX_SDK_DIR\"])")
+# The wrapper is binary compatible within a Julia minor version and a libcxxwrap_julia
+# minor version (0.14.13 and 0.14.14 both work with the same build).
+const CXXWRAP_JLL = only(m for (id, m) in Base.loaded_modules if id.name == "libcxxwrap_julia_jll")
+const JLL_VERSION = pkgversion(CXXWRAP_JLL)
+const ABI = "julia-$(VERSION.major).$(VERSION.minor)-cxxwrap-$(JLL_VERSION.major).$(JLL_VERSION.minor)"
+const PREBUILT = joinpath(@__DIR__, "prebuilt", ABI, "libquantumx_wrap.dll")
+
+function compile()
+    for f in ("HBM_QX_Framework.h", "HBM_QX_Framework.lib")
+        isfile(joinpath(SDK, f)) || error("$f not found in SDK folder $SDK (set ENV[\"QUANTUMX_SDK_DIR\"]). " *
+                                          "No prebuilt wrapper for $ABI, so the wrapper must be compiled.")
+    end
+    cxx = get(ENV, "QUANTUMX_CXX", raw"C:\msys64\mingw32\bin\g++.exe")
+    isfile(cxx) || error("32-bit g++ not found at $cxx. Install MSYS2 and `pacman -S mingw-w64-i686-gcc`, " *
+                         "or set ENV[\"QUANTUMX_CXX\"]. (No prebuilt wrapper for $ABI.)")
+    withpath(cmd) = addenv(cmd, "PATH" => dirname(cxx) * ";" * get(ENV, "PATH", ""))
+    target = strip(read(withpath(`$cxx -dumpmachine`), String))
+    startswith(target, "i686") || error("$cxx targets $target; an i686 (32-bit) compiler is required.")
+
+    prefix = CxxWrap.prefix_path()
+    julia_inc = normpath(joinpath(Sys.BINDIR, "..", "include", "julia"))
+    julia_lib = normpath(joinpath(Sys.BINDIR, "..", "lib", "libjulia.dll.a"))
+    src = joinpath(@__DIR__, "src", "quantumx_wrap.cpp")
+    out = joinpath(@__DIR__, "usr", "bin", "libquantumx_wrap.dll")
+    mkpath(dirname(out))
+    cmd = `$cxx -std=c++17 -O2 -shared -s -o $out $src
+           -I$(joinpath(prefix, "include")) -I$julia_inc -I$SDK
+           -D_WIN32 -D_LITTLE_ENDIAN -DNOMINMAX -Wno-pragmas -Wno-attributes
+           $(joinpath(prefix, "lib", "libcxxwrap_julia.dll.a")) $julia_lib
+           $(joinpath(SDK, "HBM_QX_Framework.lib"))
+           -static-libstdc++ -static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic`
+    @info "Compiling QuantumX wrapper" compiler = cxx target sdk = SDK abi = ABI cxxwrap = pkgversion(CxxWrap) libcxxwrap_julia = JLL_VERSION
+    run(withpath(cmd))
+    if envflag("QUANTUMX_UPDATE_PREBUILT")
+        mkpath(dirname(PREBUILT))
+        cp(out, PREBUILT; force = true)
+        @info "Prebuilt wrapper updated" PREBUILT
+    end
+    return out
 end
-isfile(CXX) || error("32-bit g++ not found at $CXX. Install MSYS2 and `pacman -S mingw-w64-i686-gcc`, " *
-                     "or set ENV[\"QUANTUMX_CXX\"].")
 
-const CXXBIN = dirname(CXX)
-withpath(cmd) = addenv(cmd, "PATH" => CXXBIN * ";" * get(ENV, "PATH", ""))
-
-target = strip(read(withpath(`$CXX -dumpmachine`), String))
-startswith(target, "i686") || error("$CXX targets $target; an i686 (32-bit) compiler is required.")
-
-const CXXWRAP_PREFIX = CxxWrap.prefix_path()
-const JULIA_INC = normpath(joinpath(Sys.BINDIR, "..", "include", "julia"))
-const JULIA_LIB = normpath(joinpath(Sys.BINDIR, "..", "lib", "libjulia.dll.a"))
-
-const SRC = joinpath(@__DIR__, "src", "quantumx_wrap.cpp")
-const OUTDIR = joinpath(@__DIR__, "usr", "bin")
-const OUT = joinpath(OUTDIR, "libquantumx_wrap.dll")
-mkpath(OUTDIR)
-
-cmd = `$CXX -std=c++17 -O2 -shared -o $OUT $SRC
-       -I$(joinpath(CXXWRAP_PREFIX, "include")) -I$JULIA_INC -I$SDK
-       -D_WIN32 -D_LITTLE_ENDIAN -DNOMINMAX -Wno-pragmas -Wno-attributes
-       $(joinpath(CXXWRAP_PREFIX, "lib", "libcxxwrap_julia.dll.a")) $JULIA_LIB
-       $(joinpath(SDK, "HBM_QX_Framework.lib"))
-       -static-libstdc++ -static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic`
-
-@info "Compiling QuantumX wrapper" compiler = CXX target sdk = SDK cxxwrap = pkgversion(CxxWrap)
-run(withpath(cmd))
+if !envflag("QUANTUMX_BUILD_FROM_SOURCE") && isfile(PREBUILT)
+    lib = PREBUILT
+    @info "Using the prebuilt QuantumX wrapper" lib
+else
+    lib = compile()
+    @info "QuantumX wrapper built" lib
+end
 
 open(joinpath(@__DIR__, "deps.jl"), "w") do io
     println(io, "# generated by deps/build.jl – do not edit")
-    println(io, "const libquantumx_wrap = ", repr(OUT))
+    println(io, "const libquantumx_wrap = ", repr(lib))
     println(io, "const QX_SDK_DIR = ", repr(SDK))
-    println(io, "const QX_BUILT_WITH_CXXWRAP = v\"", pkgversion(CxxWrap), "\"")
+    println(io, "const QX_WRAPPER_ABI = ", repr(ABI))
 end
-@info "QuantumX wrapper built" OUT

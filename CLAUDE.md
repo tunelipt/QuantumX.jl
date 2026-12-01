@@ -9,7 +9,8 @@ Repository: https://github.com/tunelipt/QuantumX.jl
 All paths below are relative to this package folder.
 
 ```
-deps/build.jl                compiles the wrapper → deps/usr/bin/libquantumx_wrap.dll, writes deps/deps.jl
+deps/build.jl                uses deps/prebuilt/<abi>/ or compiles the wrapper → deps/usr/bin/, writes deps/deps.jl
+deps/prebuilt/<abi>/         shipped wrapper DLL (julia-1.13-cxxwrap-0.14): no compiler/SDK headers needed
 deps/src/quantumx_wrap.cpp   CxxWrap bindings of all 125 API functions
 gen/generate.jl              regenerates src/generated/{enums,errors}.jl from the SDK headers
 src/QuantumX.jl              module, DLL loading, LibQX submodule, layout check, exports
@@ -31,21 +32,29 @@ examples/acquire_sync.jl     synchronous acquisition from several modules (commo
 
 The HBM SDK is **not** part of this repository (HBM license). It is expected in the sibling folder
 `../QuantumX Low-level API` (headers, `HBM_QX_Framework.{dll,lib}`, `pthreadVC2.dll`, `QuantumX_DLL.chm`;
-DLL version 1.4.0.1, 2009), or wherever `QUANTUMX_SDK_DIR` points.
+DLL version 1.4.0.1, 2009), or wherever `QUANTUMX_SDK_DIR` points. With the prebuilt wrapper, users need only
+the two runtime DLLs (`HBM_QX_Framework.dll`, `pthreadVC2.dll`) in `QUANTUMX_SDK_DIR`, the sibling folder or on `PATH`.
 
-## Toolchain (required)
+## Toolchain
 
-- **32-bit Julia**: `HBM_QX_Framework.dll` is 32 bit. Install with `juliaup add release~x86`
+- **32-bit Julia** (required): `HBM_QX_Framework.dll` is 32 bit. Install with `juliaup add release~x86`
   and always run `julia +release~x86`. A 64-bit Julia cannot load the DLL.
-- **Compiler**: MSYS2 `C:\msys64\mingw32\bin\g++.exe` (i686; `pacman -S mingw-w64-i686-gcc`).
-  Override with `QUANTUMX_CXX`.
-- **CxxWrap 0.17.x** (built and tested with 0.17.5). Rebuild the wrapper DLL when CxxWrap changes.
-- SDK location: `QUANTUMX_SDK_DIR` (default `../QuantumX Low-level API`).
+- **Compiler** (only to build the wrapper; a prebuilt one for Julia 1.13 + libcxxwrap_julia 0.14 is in
+  `deps/prebuilt/`): MSYS2 `C:\msys64\mingw32\bin\g++.exe` (i686; `pacman -S mingw-w64-i686-gcc`).
+  Override with `QUANTUMX_CXX`. `QUANTUMX_BUILD_FROM_SOURCE=1` forces compiling; `QUANTUMX_UPDATE_PREBUILT=1`
+  also copies the result (stripped, ~1.7 MB) into `deps/prebuilt/<abi>/` — commit it for a new Julia/libcxxwrap
+  minor version.
+- **CxxWrap 0.17.x** (built and tested with 0.17.5). The wrapper is tied to the Julia minor version and the
+  libcxxwrap_julia minor version (0.14.13 and 0.14.14 both work with one build). `deps.jl` records the ABI tag
+  (`QX_WRAPPER_ABI`) and loading errors on a mismatch. Without `deps.jl` (fresh clone: `Pkg.instantiate`
+  precompiles before `Pkg.build`) the matching prebuilt wrapper is used directly.
+- HBM DLL location at run time: `hbm_dll_dir()` = `QUANTUMX_SDK_DIR`, else the build-time SDK folder, else the
+  first SDK DLL on `PATH`.
 
 ## Commands
 
 ```bash
-julia +release~x86 --project=. -e "using Pkg; Pkg.instantiate(); Pkg.build()"   # build wrapper
+julia +release~x86 --project=. -e "using Pkg; Pkg.instantiate(); Pkg.build()"   # set up (prebuilt) wrapper
 julia +release~x86 --project=. test/runtests.jl                                  # tests
 julia +release~x86 --startup-file=no gen/generate.jl                             # regenerate enums/errors
 ```
@@ -77,8 +86,9 @@ Two layers:
   `JL_GC_PUSH`).
 - **Two different DLLs may exist**: a *QuantumX API* installation (`C:\Program Files (x86)\HBM\QuantumX API\DLLs`,
   2012 version) may be on `PATH`; it lacks 13 functions of the SDK DLL and adds 9 others. `load_hbm_dll()`
-  therefore dlopens `pthreadVC2.dll` and `HBM_QX_Framework.dll` by full path from the SDK folder before the
-  wrapper (in `LibQX.__init__`, not cached across precompilation) and errors if another copy is already loaded.
+  therefore dlopens `pthreadVC2.dll` and `HBM_QX_Framework.dll` by full path (from `hbm_dll_dir()`) before the
+  wrapper; the 2012 DLL is recognised by the missing export `HBM_XDAQ_GetChannelCount` (searched in the file,
+  not loaded: loading starts the DLL's threads, unloading is unsafe) and skipped on `PATH`/refused (in `LibQX.__init__`, not cached across precompilation) and errors if another copy is already loaded.
   Supporting the 2012 DLL was offered and declined for now.
 - **Import library quirk**: `HBM_XCTRL_ReadXML` and `HBM_XSYS_RequestDebugInfo` are exported undecorated,
   but `HBM_QX_Framework.lib` references C++-mangled names; the wrapper resolves them with `GetProcAddress`.

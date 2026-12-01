@@ -17,30 +17,92 @@ using CxxWrap
 using Libdl
 using Dates
 
-const DEPS_FILE = joinpath(@__DIR__, "..", "deps", "deps.jl")
-isfile(DEPS_FILE) || error("QuantumX is not built. Run `using Pkg; Pkg.build(\"QuantumX\")` with a 32-bit Julia.")
-include(DEPS_FILE)   # defines libquantumx_wrap, QX_SDK_DIR
+"ABI tag of the running Julia/libcxxwrap_julia, as used for deps/prebuilt (see deps/build.jl)."
+function wrapper_abi()
+    jll = only(m for (id, m) in Base.loaded_modules if id.name == "libcxxwrap_julia_jll")
+    v = pkgversion(jll)
+    return "julia-$(VERSION.major).$(VERSION.minor)-cxxwrap-$(v.major).$(v.minor)"
+end
 
-"Directory holding HBM_QX_Framework.dll (ENV `QUANTUMX_SDK_DIR` overrides the build-time value)."
-sdk_dir() = get(ENV, "QUANTUMX_SDK_DIR", QX_SDK_DIR)
+# deps/deps.jl (written by deps/build.jl) defines libquantumx_wrap, QX_SDK_DIR and
+# QX_WRAPPER_ABI. Without it (package not built yet, e.g. a fresh clone that Pkg.instantiate
+# precompiles), the prebuilt wrapper for this Julia is used if there is one.
+const DEPS_FILE = joinpath(@__DIR__, "..", "deps", "deps.jl")
+include_dependency(DEPS_FILE; track_content = false)
+if isfile(DEPS_FILE)
+    include(DEPS_FILE)
+else
+    const QX_WRAPPER_ABI = wrapper_abi()
+    const libquantumx_wrap = normpath(joinpath(@__DIR__, "..", "deps", "prebuilt", QX_WRAPPER_ABI, "libquantumx_wrap.dll"))
+    const QX_SDK_DIR = normpath(joinpath(@__DIR__, "..", "..", "QuantumX Low-level API"))
+    isfile(libquantumx_wrap) ||
+        error("QuantumX is not built and there is no prebuilt wrapper for $QX_WRAPPER_ABI. " *
+              "Run `using Pkg; Pkg.build(\"QuantumX\")` with a 32-bit Julia (needs the HBM SDK and MinGW g++).")
+end
+
+QX_WRAPPER_ABI == wrapper_abi() ||
+    error("QuantumX's wrapper was set up for $QX_WRAPPER_ABI but this is $(wrapper_abi()). " *
+          "Run `using Pkg; Pkg.build(\"QuantumX\")`.")
+
+"""
+    hbm_dll_dir() -> String
+
+Folder of the HBM runtime DLL `HBM_QX_Framework.dll` (the 2009 SDK version 1.4.0.1, which
+needs `pthreadVC2.dll`). Searched in this order:
+
+1. `ENV["QUANTUMX_SDK_DIR"]`
+2. the SDK folder used when the package was built (if it holds the DLL)
+3. the folders on `PATH`; a *QuantumX API* installation's DLL (2012) is skipped, it lacks
+   functions the wrapper needs.
+
+The HBM DLLs are not shipped with QuantumX.jl (HBM license).
+"""
+function hbm_dll_dir()
+    dir = get(ENV, "QUANTUMX_SDK_DIR", "")
+    isempty(dir) || return dir
+    isfile(joinpath(QX_SDK_DIR, "HBM_QX_Framework.dll")) && return QX_SDK_DIR
+    for d in split(get(ENV, "PATH", ""), ';'; keepempty = false)
+        path = joinpath(d, "HBM_QX_Framework.dll")
+        isfile(path) && _is_sdk_dll(path) && return String(d)
+    end
+    error("HBM_QX_Framework.dll (SDK version 1.4.0.1) not found. Set ENV[\"QUANTUMX_SDK_DIR\"] to its folder " *
+          "or add the folder to PATH. pthreadVC2.dll must be in the same folder or on PATH.")
+end
+
+# The SDK DLL exports HBM_XDAQ_GetChannelCount, the 2012 "QuantumX API" DLL does not.
+# Search the export name in the file instead of loading it: loading runs the DLL's
+# initialization (threads), and unloading it again is not safe.
+_is_sdk_dll(path) = isfile(path) && occursin("HBM_XDAQ_GetChannelCount", read(path, String))
+
+"Folder of HBM_QX_Framework.dll; kept for compatibility, see [`hbm_dll_dir`](@ref)."
+sdk_dir() = hbm_dll_dir()
 
 # The wrapper DLL imports HBM_QX_Framework.dll, which imports pthreadVC2.dll. Windows
-# does not search the SDK folder by itself (and may find another HBM_QX_Framework.dll on
-# PATH, e.g. from a "QuantumX API" installation with a different set of exports), so
-# load them explicitly by full path before the wrapper. dlopen is reference counted,
-# so calling this repeatedly is harmless.
+# would search PATH and may find another HBM_QX_Framework.dll there (e.g. from a "QuantumX
+# API" installation with a different set of exports), so load them explicitly by full path
+# before the wrapper. dlopen is reference counted, so calling this repeatedly is harmless.
 function load_hbm_dll()
     Sys.WORD_SIZE == 32 || error("QuantumX needs a 32-bit Julia (HBM_QX_Framework.dll is 32 bit). " *
                                  "Install one with `juliaup add release~x86`.")
-    dir = sdk_dir()
+    dir = hbm_dll_dir()
+    hbm = joinpath(dir, "HBM_QX_Framework.dll")
+    isfile(hbm) || error("HBM_QX_Framework.dll not found in $dir (set ENV[\"QUANTUMX_SDK_DIR\"])")
+    _is_sdk_dll(hbm) || error("$hbm is not the SDK version 1.4.0.1 (probably the 2012 QuantumX API DLL); " *
+                              "QuantumX needs the SDK DLL.")
     for lib in ("pthreadVC2.dll", "HBM_QX_Framework.dll")
         path = joinpath(dir, lib)
-        isfile(path) || error("$lib not found in $dir (set ENV[\"QUANTUMX_SDK_DIR\"])")
+        if !isfile(path)
+            lib == "pthreadVC2.dll" || error("$lib not found in $dir (set ENV[\"QUANTUMX_SDK_DIR\"])")
+            # not next to the HBM DLL: let Windows find it on PATH
+            Libdl.dlopen(lib; throw_error = false) === nothing &&
+                error("pthreadVC2.dll (needed by HBM_QX_Framework.dll) not found in $dir or on PATH")
+            continue
+        end
         h = Libdl.dlopen(path)
         loaded = Libdl.dlpath(h)
         if lowercase(normpath(loaded)) != lowercase(normpath(path))
             error("A different $lib is already loaded in this Julia process:\n  $loaded\n" *
-                  "QuantumX was built against\n  $path\nStart a fresh Julia session and load QuantumX " *
+                  "QuantumX wants\n  $path\nStart a fresh Julia session and load QuantumX " *
                   "before anything else that uses the HBM API.")
         end
     end

@@ -8,23 +8,40 @@ Julia interface to the **HBM QuantumX low-level API** (`HBM_QX_Framework.dll`), 
 | What | Why | How |
 |---|---|---|
 | **32-bit Julia** | `HBM_QX_Framework.dll` is a 32-bit DLL and can only be loaded into a 32-bit process | `juliaup add release~x86`, then start with `julia +release~x86` |
-| 32-bit MinGW-w64 `g++` | compiles the CxxWrap wrapper | MSYS2: `pacman -S mingw-w64-i686-gcc` (default path `C:\msys64\mingw32\bin\g++.exe`) |
-| HBM SDK folder | headers, import library, DLLs | `QuantumX Low-level API` next to this package folder |
+| HBM runtime DLLs | `HBM_QX_Framework.dll` (SDK version 1.4.0.1) and `pthreadVC2.dll` from the HBM QuantumX low-level API SDK; **not included** (HBM license) | put their folder on `PATH` or set `QUANTUMX_SDK_DIR` |
 
-Environment variables (optional):
-
-* `QUANTUMX_SDK_DIR` – SDK folder (build and run time). Default: `../QuantumX Low-level API`.
-* `QUANTUMX_CXX` – path of the i686 `g++` (build time).
-
-## Build
+The CxxWrap wrapper (`libquantumx_wrap.dll`) is shipped prebuilt in `deps/prebuilt/` for
+**Julia 1.13 (x86) with CxxWrap 0.17 / libcxxwrap_julia 0.14**, so neither a compiler nor the SDK
+headers are needed:
 
 ```bash
 cd QuantumX.jl
-julia +release~x86 --project=. -e "using Pkg; Pkg.instantiate(); Pkg.build()"
+julia +release~x86 --project=. -e "using Pkg; Pkg.instantiate()"
 ```
 
-This compiles `deps/src/quantumx_wrap.cpp` into `deps/usr/bin/libquantumx_wrap.dll`.
-Rebuild after updating CxxWrap (the wrapper is tied to the `libcxxwrap_julia` version).
+`HBM_QX_Framework.dll` is looked up in `QUANTUMX_SDK_DIR`, then in `../QuantumX Low-level API`
+next to the package, then on `PATH`; `pthreadVC2.dll` must be in the same folder or on `PATH`.
+The DLL of a *QuantumX API* installation (2012, e.g. `C:\Program Files (x86)\HBM\QuantumX API\DLLs`)
+lacks functions the wrapper needs and is skipped.
+
+## Building the wrapper
+
+For other Julia or libcxxwrap_julia versions, `Pkg.build()` compiles the wrapper. This needs
+
+* 32-bit MinGW-w64 `g++`: MSYS2 `pacman -S mingw-w64-i686-gcc` (default path
+  `C:\msys64\mingw32\bin\g++.exe`, or set `QUANTUMX_CXX`);
+* the HBM SDK folder (headers, `HBM_QX_Framework.lib`): `../QuantumX Low-level API` next to the
+  package, or set `QUANTUMX_SDK_DIR`.
+
+```bash
+julia +release~x86 --project=. -e "using Pkg; Pkg.build()"
+```
+
+`Pkg.build()` uses the prebuilt wrapper when it matches the running Julia; with
+`QUANTUMX_BUILD_FROM_SOURCE=1` it compiles anyway (into `deps/usr/bin/`), and
+`QUANTUMX_UPDATE_PREBUILT=1` also copies the result into `deps/prebuilt/<abi>/` (to ship a
+wrapper for another Julia version). Rebuild after a CxxWrap update that changes the
+libcxxwrap_julia minor version; loading QuantumX reports a mismatch.
 
 Tests (no hardware needed; set `QUANTUMX_TEST_IP` to also run the hardware tests):
 
