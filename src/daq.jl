@@ -187,7 +187,9 @@ User signal ids are assigned 1, 2, ... in order.
   from an immediate trigger on the module ([`module_time`](@ref)) instead of passing 0,
   which crashed (rebooted) an MX840 with firmware 1.5.12.
 * `bufsize` – receive buffer; default `Σ (blocksize + 24)`, the size the .NET layer passes as
-  `MaxLen`. Passing the 2 MB limit is suspected to overload the module.
+  `MaxLen`. It must not exceed `MEASVALBLOCKSIZELIMIT` (2 MB): requests of about that size
+  rebooted MX840 modules (passing 2 MB, and 8 signals × 19200 Hz with 4 s blocks ≈ 2.5 MB),
+  so larger buffers are refused with an `ArgumentError`. Keep blocks around 1 s of data.
 """
 function subscribe(dev::DeviceLike, signals::AbstractVector; blocksize::Integer = 10000,
                    starttime::Union{Nothing,Integer} = nothing,
@@ -196,6 +198,10 @@ function subscribe(dev::DeviceLike, signals::AbstractVector; blocksize::Integer 
     ids = String[_sigid(s) for s in signals]
     u = uuid(d)
     bufsize === nothing && (bufsize = length(ids) * (blocksize + DAQ_HEADER_SIZE))
+    bufsize <= MEASVALBLOCKSIZELIMIT ||
+        throw(ArgumentError("receive buffer of $bufsize bytes ($(length(ids)) signals × blocksize " *
+                            "$blocksize + header) exceeds MEASVALBLOCKSIZELIMIT = $MEASVALBLOCKSIZELIMIT " *
+                            "bytes, which can reboot the module; use a smaller blocksize"))
     @qx L.HBM_XDAQ_OpenSubscription(u)
     usersigids = UInt16.(1:length(ids))
     trigger = nothing

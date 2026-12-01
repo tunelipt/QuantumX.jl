@@ -163,8 +163,11 @@ function main(specs, rate, duration, outfile, check)
 
         # --- common start: current time of the sync master, the same start time for all modules
         t0, master_trigger = module_time(devs[imaster])
-        blocksize = max(10000, ceil(Int, fs * 4 * 4))      # ~4 s of Float32 values per block
         for (d, s) in zip(devs, specs)
+            # ~1 s of Float32 values per signal and block, at most ~1 MB per module: requests
+            # near the 2 MB limit (e.g. 8 × 19200 Hz × 4 s) rebooted the modules
+            n = length(s.connectors)
+            blocksize = min(max(10000, ceil(Int, fs * 4)), fld(1_000_000, n) - QuantumX.DAQ_HEADER_SIZE)
             push!(subs, subscribe(d, [signal_path(c) for c in s.connectors]; starttime = t0, blocksize))
         end
 

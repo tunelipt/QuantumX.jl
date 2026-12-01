@@ -145,6 +145,11 @@ Two layers:
   after the DLL call in `unsubscribe`, `clear_trigger` and `disconnect` (12/12 + 6/6 clean afterwards); a pause
   after `unsubscribe` alone was not enough (2/8 crashes). `read_parameter` was a red herring. Python/.NET is slower
   between calls and did not show it.
+- **Block size limit at high rates** (2026-12-01): `acquire_sync.jl` with 8 connectors × 19200 Hz and 4 s blocks requested
+  ≈ 2.46 MB per module (> `MEASVALBLOCKSIZELIMIT`); all three modules rebooted (a slave then reported SINGLE,
+  then ERR_TRANS_REQ_TIMEOUT / ERR_TCP_CONNECT_FAILED). `subscribe` now refuses `bufsize > MEASVALBLOCKSIZELIMIT`
+  (ArgumentError); the example uses ~1 s blocks, ≤ 1 MB per module. 3 × 60 s at 8 × 3 × 19200 Hz then ran clean.
+  These MX840s accept 19200 Hz here, unlike the 2400 Hz cap probed on 2026-11-19 (reason not checked; filter settings?).
 - LEDs (`set_led_mode`, `flash_led`, `examples/flash_leds.jl`; added 2026-12-01): `HBM_XCTRL_SetLedMode` LED 0 =
   module, 1..n = connectors; modes 0 normal, 1 green, 2 orange, 3 red blinking. 2026-12-01: accepted by three
   modules (192.168.0.217–219; module LED, connectors 1–8, setting a non-blinking LED to normal); whether the
