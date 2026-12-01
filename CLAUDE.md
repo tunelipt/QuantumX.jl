@@ -26,6 +26,7 @@ examples/acquire_filter.jl   same with configurable filter (CLI options), restor
 examples/print_config.jl     print mode, sensor, signal (rate, filter) and value of all connectors
 examples/configure.jl        configure one connector (sensor, scaling, rate, filter), save/restore
 examples/flash_leds.jl       blink module/connector LEDs (flash_led), or walk through all
+examples/acquire_sync.jl     synchronous acquisition from several modules (common start time), CSV
 ```
 
 The HBM SDK is **not** part of this repository (HBM license). It is expected in the sibling folder
@@ -133,6 +134,17 @@ Two layers:
 - `HBM_XUTIL_ComposeSensor` (DLL 1.4.0.1) always writes `<PhysUnitUsr>V</PhysUnitUsr>`, whatever the struct
   holds; `examples/configure.jl` clears it (the unit is given by `PhysUnit`). Writing a saved channel XML back
   (`read_xml_section`/`write_xml_section` of `channel_path(c)`) restores a connector exactly (2026-11-27).
+- **Multi-module synchronous acquisition** (`examples/acquire_sync.jl`, 2026-12-01, three MX840 on FireWire sync:
+  192.168.0.219 `SyncStatus` SYNCMASTER, .217/.218 SLAVE, read from PARVIEW_SYSPARAM): take `t0, trig = module_time(master)`
+  and pass `starttime = t0` to every `subscribe` (as .NET `StartDAQ(true)` does). A future start time is rejected
+  (`ERR_DAQ_TRIGTIME`, even +0.6 s). At 600 Hz all first time stamps == t0; at 50 Hz the slaves' were a constant
+  −9.789/−7.290 ms off (unexplained; `--check` cross-correlates a common signal, not yet done).
+- **Teardown race in the DLL** (2026-12-01): closing several subscriptions/triggers/connections in quick succession
+  made julia.exe abort in ~30–50 % of runs (3 modules, 600 Hz): msvcrt `_purecall` on an HBM_QX_Framework worker
+  thread (pthreadVC2), exception 0xC0000002 — Git Bash shows exit code 127. Fixed by a 0.1 s pause (`settle` keyword)
+  after the DLL call in `unsubscribe`, `clear_trigger` and `disconnect` (12/12 + 6/6 clean afterwards); a pause
+  after `unsubscribe` alone was not enough (2/8 crashes). `read_parameter` was a red herring. Python/.NET is slower
+  between calls and did not show it.
 - LEDs (`set_led_mode`, `flash_led`, `examples/flash_leds.jl`; added 2026-12-01): `HBM_XCTRL_SetLedMode` LED 0 =
   module, 1..n = connectors; modes 0 normal, 1 green, 2 orange, 3 red blinking. 2026-12-01: accepted by three
   modules (192.168.0.217–219; module LED, connectors 1–8, setting a non-blinking LED to normal); whether the

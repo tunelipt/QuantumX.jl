@@ -64,6 +64,23 @@ unsubscribe(sub)
 disconnect(dev)
 ```
 
+Several synchronized modules (FireWire/backplane sync, one `SYNCMASTER`, the others `SLAVE`)
+start together when all subscriptions get the master's current time as start time:
+
+```julia
+t0, trig = module_time(master)                  # immediate trigger on the sync master
+subs = [subscribe(d, [signal_path(1), signal_path(2)]; starttime = t0) for d in devs]
+# ... request_block / wait_block ...
+foreach(unsubscribe, subs); clear_trigger(trig)
+```
+
+`examples/acquire_sync.jl` does this for any set of modules and connectors, aligns the data
+by their time stamps and writes a CSV:
+
+```
+julia +release~x86 --project=. examples/acquire_sync.jl --rate 600 --time 30 --out run.csv 192.168.0.219:1-4 192.168.0.217:1,2
+```
+
 Errors: functions throw `QXError(func, code)`; its message includes the symbolic name
 (`ERR_TCP_CONNECT_FAILED`, …) and the DLL's error text.
 
@@ -106,6 +123,10 @@ Conventions (see the header of `deps/src/quantumx_wrap.cpp`):
 * **Asynchronous reads.** The length variable written by `HBM_XDAQ_Async_GetMeasValBlock`
   is kept alive in C++ per request handle, and the Julia receive buffer stays referenced until
   `wait_block` completes.
+* **Teardown pauses.** `unsubscribe`, `clear_trigger` and `disconnect` wait 0.1 s
+  (`settle` keyword) after the DLL call. Without the pause, `HBM_QX_Framework.dll` 1.4.0.1
+  intermittently aborts the process (a worker thread calls a pure virtual function, exit code
+  0xC0000002) when several subscriptions/connections are closed in quick succession.
 * `gen/generate.jl` regenerates `src/generated/{enums,errors}.jl` from the SDK headers.
 
 ## Not verified without hardware

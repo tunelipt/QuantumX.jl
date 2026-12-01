@@ -157,7 +157,7 @@ const DAQ_HEADER_SIZE = 24
 
 Current time of a module, obtained the way HBM's .NET layer (`QXSimpleDAQ.StartDAQ`) does:
 an immediate trigger (`TRIGTP_IMMEDIATE`, connector 1, channel 1) is activated and waited
-for. The trigger stays defined; remove it with `HBM_XDAQ_ClearTrigger(name)`.
+for. The trigger stays defined; remove it with [`clear_trigger`](@ref)`(name)`.
 """
 function module_time(dev::DeviceLike; timeout_ms::Integer = 1000)
     u = uuid(dev)
@@ -229,11 +229,17 @@ end
 subscribe(dev::DeviceLike, signal::Union{AbstractString,Tuple,Integer}; kw...) = subscribe(dev, [signal]; kw...)
 
 """
-    unsubscribe(sub)
+    unsubscribe(sub; settle = 0.1)
 
-Stop the measurement (`HBM_XDAQ_ClearSubscription`).
+Stop the measurement (`HBM_XDAQ_ClearSubscription`), then wait `settle` seconds.
+
+The pause works around a race in `HBM_QX_Framework.dll` (1.4.0.1): a worker thread of the
+DLL is still closing the subscription when `ClearSubscription` returns, and API calls that
+follow immediately (another `ClearSubscription`, `ClearTrigger`, `disconnect`) can make it
+call a pure virtual function, which aborts the process (exit code 0xC0000002, often during
+the teardown of several subscriptions).
 """
-function unsubscribe(sub::Subscription)
+function unsubscribe(sub::Subscription; settle::Real = 0.1)
     sub.active || return nothing
     if sub.pending !== nothing
         # let an outstanding asynchronous request finish before the buffer can go away
@@ -242,11 +248,26 @@ function unsubscribe(sub::Subscription)
     end
     sub.active = false
     rc = L.HBM_XDAQ_ClearSubscription(uuid(sub.dev))
+    settle > 0 && sleep(settle)       # see docstring: race in the DLL's teardown
     if sub.trigger !== nothing
         L.HBM_XDAQ_ClearTrigger(sub.trigger)   # as the .NET layer's StopDAQ does
+        settle > 0 && sleep(settle)
         sub.trigger = nothing
     end
     _check(:HBM_XDAQ_ClearSubscription, rc)
+    return nothing
+end
+
+"""
+    clear_trigger(name; settle = 0.1)
+
+Remove a trigger (`HBM_XDAQ_ClearTrigger`), e.g. the one returned by [`module_time`](@ref),
+then wait `settle` seconds (see [`unsubscribe`](@ref) for why).
+"""
+function clear_trigger(name::AbstractString; settle::Real = 0.1)
+    rc = L.HBM_XDAQ_ClearTrigger(String(name))
+    settle > 0 && sleep(settle)
+    _check(:HBM_XDAQ_ClearTrigger, rc)
     return nothing
 end
 

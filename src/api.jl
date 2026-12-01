@@ -130,9 +130,12 @@ function connect(ip::AbstractString; port::Integer = QX_DEFAULT_PORT)
 end
 
 "Close the TCP/IP connection (`HBM_XCOM_DisconnectFromTcpIpDev`)."
-disconnect(d::QXDevice) = disconnect(d.ip; port = d.port)
-disconnect(ip::AbstractString; port::Integer = QX_DEFAULT_PORT) =
-    @qx L.HBM_XCOM_DisconnectFromTcpIpDev(String(ip), UInt16(port))
+disconnect(d::QXDevice; settle::Real = 0.1) = disconnect(d.ip; port = d.port, settle)
+function disconnect(ip::AbstractString; port::Integer = QX_DEFAULT_PORT, settle::Real = 0.1)
+    rc = L.HBM_XCOM_DisconnectFromTcpIpDev(String(ip), UInt16(port))
+    settle > 0 && sleep(settle)       # race in the DLL's teardown, see `unsubscribe`
+    return _check(:HBM_XCOM_DisconnectFromTcpIpDev, rc)
+end
 
 # ------------------------------------------------------------------ parameters (XPAR)
 
