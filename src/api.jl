@@ -577,6 +577,11 @@ function sensor_xml(dev::DeviceLike, connector::Integer, channel::Integer = 1;
     T in values(SENSOR_TYPES) ||
         throw(ArgumentError("connector $connector has sensor type $T; supported: $(join(values(SENSOR_TYPES), ", "))"))
     changed = T != s.Type
+    # The range number (MaxElecVal) is kept otherwise and means something else for the new
+    # type: current 30 mA → voltage became a ±60 V range on an MX840.
+    changed && range === nothing && T in (VOLTAGESENSOR, CURRENTSENSOR, BRIDGESENSOR) &&
+        throw(ArgumentError("changing connector $connector from $(s.Type) to $T needs `range` " *
+                            "(V, mA or mV/V); the old range $(s.MaxElecVal) would be reused"))
     misplaced(name, val, types) = val !== nothing && T ∉ types &&
         throw(ArgumentError("`$name` does not apply to sensor type $T"))
     misplaced(:excitation, excitation, (BRIDGESENSOR,)); misplaced(:bridge, bridge, (BRIDGESENSOR,))
@@ -639,6 +644,8 @@ everything else keeps its current value. Returns the settings read back.
   e.g. `(0 => 0, 10 => 250)` for 0–10 V ↦ 0–250 bar; written as a ZeroSpan scaling
 * `unit` – physical unit name as known to `unit_code` (`"V"`, `"mV/V"`, `"°C"`, `"bar"`, `"N"`, …)
 
+A change to `:voltage`, `:current` or `:bridge` needs `range`: the old range number would
+otherwise be kept and mean something else (current 30 mA → voltage gave ±60 V).
 When the type changes and `scale`/`unit` are not given, the scaling becomes the identity
 (temperature sensors: the module's internal characteristic) and the unit the type's default
 (`DEFAULT_SENSOR_UNITS`). Otherwise the module's scaling is kept exactly as it is, including
