@@ -166,6 +166,17 @@ end
     @test_throws ArgumentError flash_led(UInt64(0), 0; color = :normal)
 end
 
+@testset "filter arguments" begin
+    @test Q._filterarg(Q.FILTER_TYPES, :lowpass, "") == FILTERTYPE_LOWPASS
+    @test Q._filterarg(Q.FILTER_TYPES, :off, "") == FILTERTYPE_OFF
+    @test Q._filterarg(Q.FILTER_CHARACTS, :butterworth, "") == FILTERCHARACT_BUTTERWORTH
+    @test Q._filterarg(Q.FILTER_CHARACTS, FILTERCHARACT_BESSEL, "") == FILTERCHARACT_BESSEL
+    # checked before the module is contacted
+    @test_throws ArgumentError set_filter(UInt64(0), 1; type = :bandpass)
+    @test_throws ArgumentError set_filter(UInt64(0), 1; characteristic = :chebyshev)
+    @test_throws ArgumentError set_filter(UInt64(0), 1; freq = 0)
+end
+
 if haskey(ENV, "QUANTUMX_TEST_IP")
     include("hardware.jl")
 end

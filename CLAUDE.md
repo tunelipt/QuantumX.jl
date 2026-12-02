@@ -18,9 +18,9 @@ src/types.jl                 Julia isbits mirrors of the C structs + helpers (cs
 src/generated/               49 C enums as Julia @enum, 406 tError codes (generated, checked in)
 src/constants.jl             selected #define constants
 src/errors.jl                QXError, return-code checking (`@qx`, `_check`)
-src/api.jl                   high-level API (connect, read_xml, measure, compose_xml, ...)
+src/api.jl                   high-level API (connect, read_xml, measure, compose_xml, set_filter, ...)
 src/daq.jl                   Subscription, read_block / request_block / wait_block, block decoding
-test/runtests.jl             offline tests (72); test/hardware.jl runs if QUANTUMX_TEST_IP is set
+test/runtests.jl             offline tests (73); test/hardware.jl runs if QUANTUMX_TEST_IP is set
 examples/acquire.jl          port of the help file's acquisition example
 examples/acquire_rate.jl     set output rate, record N s, CSV, restore rates
 examples/acquire_filter.jl   same with configurable filter (CLI options), restores settings
@@ -176,6 +176,21 @@ Two layers:
   (0, 1, 2, …) reused across modules.
 - 2026-12-01 afternoon: the slaves' connectors had a 5 Hz Bessel lowpass and refused 19200 Hz (stay at 2400 Hz,
   `WARN_PAR_PARSING`), the master (2000 Hz cutoff) accepted it.
+- **No anti-aliasing for the output rate** (2026-12-02, .219:1, 30 Hz sine 0–0.93 V, Bessel 2000 Hz lowpass): at
+  100/50/25 Hz output rate it appears at 30/20/5 Hz with unchanged amplitude (0.463–0.465 V) — the module reduces
+  to the output rate without filtering; the user's lowpass (`FilterType`/`FiltCharact`/`FiltFreq`, computed in the
+  module, not the DLL: the DLL only has their XML tag names) is the only anti-aliasing. Verified with `set_filter`
+  (60 Hz mains hum on the then open input, 25 Hz rate → 10 Hz alias): Bessel 2000 Hz 0.284 V, Butterworth 10 Hz
+  0.0004 V (−57 dB), Bessel 10 Hz 0.0076 V (−31 dB), Butterworth 5 Hz gone.
+- **Pause after lowering the output rate** (2026-12-02, .219:1): starting a subscription right after a rate decrease
+  (e.g. 25 → 20, 20 → 10, 10 → 5 Hz) failed in `FinishSubscription` with `ERR_DAQ_TRIGTIME` (4 of 7 starts) or the
+  module stopped answering (`ERR_TRANS_REQ_TIMEOUT`) and **rebooted** (twice). Raising the rate never failed. With a
+  2 s pause between `write_parameter(OutputRate)` and `module_time`/`subscribe`: 12/12 (twice). DAQQuantumX's
+  `daqstart` waits `RATE_SETTLE = 2 s` after its last rate change. Explicit start times 0–2 s in the past were all
+  accepted (the module then delivers data from that time on). Whether filter changes need the pause too: not checked.
+- `signal_params(dev, c)` / `set_filter(dev, c; type, characteristic, freq)` (added 2026-12-02): read-modify-write
+  of `stSignalParams` via `compose_xml` → `write_xml_section`, warns if the module changes the filter or the rate.
+  Butterworth and Bessel accepted on an MX840.
 - LEDs (`set_led_mode`, `flash_led`, `examples/flash_leds.jl`; added 2026-12-01): `HBM_XCTRL_SetLedMode` LED 0 =
   module, 1..n = connectors; modes 0 normal, 1 green, 2 orange, 3 red blinking. 2026-12-01: accepted by three
   modules (192.168.0.217–219; module LED, connectors 1–8, setting a non-blinking LED to normal); whether the

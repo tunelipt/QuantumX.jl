@@ -215,7 +215,7 @@ export read_xml, write_xml, read_xml_section, write_xml_section, read_xsd, read_
        activate_default, activate_all_defaults, last_param_error, param_views
 export connected_modules, topology, error_status, module_status
 export execute, execute_xml, controls, read_control_xml, set_zero, set_led_mode, flash_led, restart
-export signal_list, measure, measure_all
+export signal_list, measure, measure_all, signal_params, set_filter
 export signal_path, channel_path, sensor_path, amplifier_path, alarm_path, peak_path, gate_path,
        parse_signal_path, compose_xml, parse_xml
 export unit_name, unit_code, error_text, ntp2datetime, datetime2ntp

@@ -63,6 +63,11 @@ sp  = stSignalParams(Number = 1, FilterType = FILTERTYPE_LOWPASS, FiltCharact = 
                      FiltFreq = 100, OutputRate = 600, DecimalPlaces = 5)
 write_xml_section(dev, PARVIEW_CONNECTORPARAM, channel_path(3), compose_xml(sp))
 
+# filter of one signal (connector 3; channel/signal default to 1); other parameters are kept
+set_filter(dev, 3; type = :lowpass, characteristic = :butterworth, freq = 10)
+set_filter(dev, 3; type = :off)
+signal_params(dev, 3)                          # stSignalParams: OutputRate, FilterType, FiltFreq, ...
+
 # single values
 measure(dev, 3)                                # connector 3, signal 1, physical units (NaN if open)
 measure_all(dev)
@@ -97,6 +102,17 @@ by their time stamps and writes a CSV:
 ```
 julia +release~x86 --project=. examples/acquire_sync.jl --rate 600 --time 30 --out run.csv 192.168.0.219:1-4 192.168.0.217:1,2
 ```
+
+**Filters and output rate (MX840, firmware 1.5.12).** The Bessel/Butterworth lowpass runs in
+the module, on the samples before they are reduced to the output rate. The module adds **no**
+anti-aliasing filter for the output rate: a 30 Hz sine acquired at 25 Hz with a 2000 Hz
+lowpass shows up as a 5 Hz sine at full amplitude. Set the lowpass cutoff well below half
+the output rate (at 25 Hz, a 10 Hz Butterworth suppressed a 60 Hz signal's alias by 57 dB, a
+10 Hz Bessel by 31 dB). A very low cutoff limits the output rate (0.5 Hz: at most 300 Hz).
+Filter delays are not corrected in the time stamps (5 Hz Bessel: ≈ 39 ms).
+
+After **lowering** an output rate, wait about 2 s before subscribing: started immediately,
+the module rejected the start time (`ERR_DAQ_TRIGTIME`) or even rebooted.
 
 Errors: functions throw `QXError(func, code)`; its message includes the symbolic name
 (`ERR_TCP_CONNECT_FAILED`, …) and the DLL's error text.

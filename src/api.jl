@@ -423,6 +423,79 @@ parse_xml(::Type{stAlarmIndexParams}, xml::AbstractString; index::Integer) = (_e
 parse_xml(::Type{stGateIndexParams}, xml::AbstractString; index::Integer) = (_ensure_init(); @qx L.HBM_XUTIL_ParseGateIndex(UInt32(index), String(xml)))
 parse_xml(::Type{stPeakIndexParams}, xml::AbstractString; index::Integer) = (_ensure_init(); @qx L.HBM_XUTIL_ParsePeakIndex(UInt32(index), String(xml)))
 
+# ------------------------------------------------------------------ signal parameters, filters
+
+"""
+    signal_params(dev, connector, channel = 1, signal = 1) -> stSignalParams
+
+Read the parameters of a signal from `PARVIEW_CONNECTORPARAM`: output rate, filter
+(`FilterType`, `FiltCharact`, `FiltFreq`), decimal places and unit.
+"""
+signal_params(dev::DeviceLike, connector::Integer, channel::Integer = 1, signal::Integer = 1) =
+    parse_xml(stSignalParams, read_xml_section(dev, PARVIEW_CONNECTORPARAM, signal_path(connector, channel, signal)))
+
+"Filter types for [`set_filter`](@ref), by name."
+const FILTER_TYPES = (off = FILTERTYPE_OFF, lowpass = FILTERTYPE_LOWPASS, highpass = FILTERTYPE_HIGHPASS)
+"Filter characteristics for [`set_filter`](@ref), by name."
+const FILTER_CHARACTS = (bessel = FILTERCHARACT_BESSEL, butterworth = FILTERCHARACT_BUTTERWORTH)
+
+_filterarg(names, x::Enum, what) = x
+_filterarg(names, x::Symbol, what) = haskey(names, x) ? names[x] :
+    throw(ArgumentError("$what must be one of :$(join(keys(names), ", :")), got :$x"))
+
+"""
+    set_filter(dev, connector, channel = 1, signal = 1; type = :lowpass, characteristic = nothing,
+               freq = nothing) -> stSignalParams
+
+Set the filter of a signal and return the signal parameters read back from the module.
+
+* `type` – `:lowpass`, `:highpass` or `:off` (or a `FilterType` value)
+* `characteristic` – `:bessel` or `:butterworth` (or a `FilterCharact` value); `nothing` keeps
+  the current one
+* `freq` – cutoff frequency in Hz; `nothing` keeps the current one
+
+The other signal parameters (output rate, decimal places) are kept: the current
+`stSignalParams` are read, the filter fields changed and the whole telegram written back
+(`compose_xml` → `write_xml_section`). A warning is printed if the module did not take the
+filter as requested or changed the output rate.
+
+The filter runs in the module, on the samples before they are reduced to the output rate;
+the module does **not** add an anti-aliasing filter for the output rate (MX840, 2026-12-02:
+a 30 Hz sine acquired at 25 Hz with a 2000 Hz Bessel filter appears as a 5 Hz sine at full
+amplitude). For anti-aliasing, choose a lowpass cutoff well below half the output rate.
+Conversely, a very low cutoff limits the output rate (0.5 Hz Bessel: at most 300 Hz).
+Filters delay the signal (5 Hz Bessel: ≈ 39 ms) and the time stamps are not corrected, so
+channels compared in time need the same filter. After changing the output rate, wait ~2 s
+before starting an acquisition (see `subscribe`).
+
+```julia
+set_filter(dev, 3; characteristic = :butterworth, freq = 100)   # lowpass, 100 Hz
+set_filter(dev, 3; type = :off)
+```
+"""
+function set_filter(dev::DeviceLike, connector::Integer, channel::Integer = 1, signal::Integer = 1;
+                    type::Union{Symbol,FilterType} = :lowpass,
+                    characteristic::Union{Nothing,Symbol,FilterCharact} = nothing,
+                    freq::Union{Nothing,Real} = nothing)
+    ft = _filterarg(FILTER_TYPES, type, "filter type")
+    fc = characteristic === nothing ? nothing : _filterarg(FILTER_CHARACTS, characteristic, "filter characteristic")
+    freq === nothing || freq > 0 || throw(ArgumentError("freq must be positive, got $freq"))
+    path = signal_path(connector, channel, signal)
+    old = parse_xml(stSignalParams, read_xml_section(dev, PARVIEW_CONNECTORPARAM, path))
+    new = setfields(old; FilterType = ft, FiltCharact = something(fc, old.FiltCharact),
+                    FiltFreq = freq === nothing ? old.FiltFreq : Float64(freq))
+    write_xml_section(dev, PARVIEW_CONNECTORPARAM, path, compose_xml(new))
+    act = parse_xml(stSignalParams, read_xml_section(dev, PARVIEW_CONNECTORPARAM, path))
+    if act.FilterType != new.FilterType ||
+       (new.FilterType != FILTERTYPE_OFF && (act.FiltCharact != new.FiltCharact || act.FiltFreq != new.FiltFreq))
+        @warn "the module did not take the filter as requested" connector requested =
+            (new.FilterType, new.FiltCharact, new.FiltFreq) actual = (act.FilterType, act.FiltCharact, act.FiltFreq)
+    end
+    act.OutputRate != old.OutputRate &&
+        @warn "the output rate changed from $(old.OutputRate) Hz to $(act.OutputRate) Hz (a low cutoff limits the rate)" connector
+    return act
+end
+
 "Description of the last XML parsing error (`HBM_XUTIL_GetLastXmlError`)."
 last_xml_error() = _jl(L.HBM_XUTIL_GetLastXmlError())
 

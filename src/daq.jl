@@ -190,6 +190,9 @@ User signal ids are assigned 1, 2, ... in order.
   `MaxLen`. It must not exceed `MEASVALBLOCKSIZELIMIT` (2 MB): requests of about that size
   rebooted MX840 modules (passing 2 MB, and 8 signals × 19200 Hz with 4 s blocks ≈ 2.5 MB),
   so larger buffers are refused with an `ArgumentError`. Keep blocks around 1 s of data.
+
+After lowering a signal's output rate, wait ~2 s before subscribing: started right away, an
+MX840 (fw 1.5.12) rejected the start time (`ERR_DAQ_TRIGTIME`) or rebooted (2026-12-02).
 """
 function subscribe(dev::DeviceLike, signals::AbstractVector; blocksize::Integer = 10000,
                    starttime::Union{Nothing,Integer} = nothing,
