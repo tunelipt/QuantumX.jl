@@ -148,7 +148,13 @@ Two layers:
   192.168.0.219 `SyncStatus` SYNCMASTER, .217/.218 SLAVE, read from PARVIEW_SYSPARAM): take `t0, trig = module_time(master)`
   and pass `starttime = t0` to every `subscribe` (as .NET `StartDAQ(true)` does). A future start time is rejected
   (`ERR_DAQ_TRIGTIME`, even +0.6 s). At 600 Hz all first time stamps == t0; at 50 Hz the slaves' were a constant
-  −9.789/−7.290 ms off (unexplained; `--check` cross-correlates a common signal, not yet done).
+  −9.789/−7.290 ms off (not reproduced on 2026-12-02, see below).
+- **Sync verified with a common signal** (2026-12-02, DAQQuantumX, 10 Hz sine 0–0.92 V on .219:1 (master) and .217:2
+  (slave), both Bessel 2000 Hz): after time stamp alignment .217 lags by 1.1–1.6 µs at 50, 600, 2400 and 19200 Hz
+  (≤ 0.022 samples); first time stamps == t0 on both. With .217:2 at its original Bessel 5 Hz the signal arrives
+  39.2 ms later (amplitude ×0.6) while the time stamps stay at t0: the modules do **not** compensate filter delay,
+  so channels compared in time need identical filters. Yesterday's 50 Hz stamp offsets (−9.8/−7.3 ms) were not
+  reproduced. .218 not tested with the signal (all its connectors carry sensors).
 - **Teardown race in the DLL** (2026-12-01): closing several subscriptions/triggers/connections in quick succession
   made julia.exe abort in ~30–50 % of runs (3 modules, 600 Hz): msvcrt `_purecall` on an HBM_QX_Framework worker
   thread (pthreadVC2), exception 0xC0000002 — Git Bash shows exit code 127. Fixed by a 0.1 s pause (`settle` keyword)
