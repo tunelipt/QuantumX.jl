@@ -202,7 +202,7 @@ Two layers:
   unsupported values (bridge excitation 5 V; `WARN_PAR_PARSING`); a quarter bridge (after a half bridge, range 300)
   gave `ERR_PAR_XMLINVALID`. `set_sensor` reads back and warns per difference. The channel's `ZeroOffset/Offset`
   (from `set_zero`, physical units) is subtracted **after** scaling (.219:8 has 0.2657) and not adjusted — warned.
-  `examples/configure.jl` now uses `set_sensor`/`sensor_xml` (its old `--scale` dropped p1 and reset Gain scalings). A type change keeps `MaxElecVal` (current 30 mA → voltage became ±60 V), so changing to voltage/current/bridge requires `range` (ArgumentError). DAQQuantumX has `set_filter`/`set_sensor` methods for its channels (all, or by name/number).
+  `examples/configure.jl` now uses `set_sensor`/`sensor_xml` (its old `--scale` dropped p1 and reset Gain scalings). A type change keeps `MaxElecVal` (current 30 mA → voltage became ±60 V), so changing to voltage/current/bridge requires `range` (ArgumentError). DAQQuantumX has `set_filter`/`set_sensor`/`set_zero` methods for its channels (all, or by name/number). `set_zero` (`HBM_XCTRL_SetZero`/`SetZeroWithTarget`) verified 2026-12-02 on .219:8 (strain gauge): reads 0.001 after zeroing, 0.9998 with target 1; stored Offset = value before − target; `restore_channel` restores the offset.
 - LEDs (`set_led_mode`, `flash_led`, `examples/flash_leds.jl`; added 2026-12-01): `HBM_XCTRL_SetLedMode` LED 0 =
   module, 1..n = connectors; modes 0 normal, 1 green, 2 orange, 3 red blinking. 2026-12-01: accepted by three
   modules (192.168.0.217–219; module LED, connectors 1–8, setting a non-blinking LED to normal); whether the
