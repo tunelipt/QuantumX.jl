@@ -4,7 +4,7 @@
 #
 # Only the given options are changed; everything else keeps its current value.
 #
-# Sensor (written with `stSensor` -> `compose_xml` -> `write_xml_section`):
+# Sensor (written with `set_sensor`; the module's scaling is kept unless --scale or --sensor):
 #   --sensor voltage         voltage | current | bridge | thermocouple | pt | potentiometer
 #   --range 10               measuring range ±: V (voltage), mA (current), mV/V (bridge)
 #   --excitation 5           bridge excitation in V
@@ -46,70 +46,25 @@ const BRIDGES  = Dict("full" => BRIDGETYPE_FULL, "half" => BRIDGETYPE_HALF, "qua
 const TCTYPES  = Dict(string(c) => t for (c, t) in zip("BEJKNRST", (TCTYPE_B, TCTYPE_E, TCTYPE_J, TCTYPE_K,
                                                                  TCTYPE_N, TCTYPE_R, TCTYPE_S, TCTYPE_T)))
 const PTTYPES  = Dict("100" => PTTYPE_100, "1000" => PTTYPE_1000)
-# default unit of each sensor type (used when the type changes and --unit is not given)
-const DEFAULT_UNIT = Dict(VOLTAGESENSOR => "V", CURRENTSENSOR => "mA", BRIDGESENSOR => "mV/V",
-                          THERMOCOUPLE => "°C", PTSENSOR => "°C", POTISENSOR => "%")
 
 const SENSOR_OPTS = (:sensor, :range, :excitation, :bridge, :wiring, :tc, :pt, :scale, :unit)
 const SIGNAL_OPTS = (:rate, :filter, :charact, :freq, :decimals)
 
-wiring(n) = Wiring(n)
-
-"New sensor settings: the current ones with the requested changes."
-function new_sensor(s::stSensor, o)
-    t = get(o, :sensor, s.Type)
-    changed_type = t != s.Type
-    kw = Dict{Symbol,Any}(:Type => t)
-    haskey(o, :range) && (kw[:MaxElecVal] = o[:range])
-    if t == BRIDGESENSOR
-        b = s.Bridge
-        kw[:Bridge] = setfields(b; ExcitAmpl = get(o, :excitation, b.ExcitAmpl),
-                                   BridgeType = get(o, :bridge, b.BridgeType),
-                                   Wiring = haskey(o, :wiring) ? wiring(o[:wiring]) : b.Wiring)
-    elseif t == THERMOCOUPLE
-        kw[:ThermoCouple] = setfields(s.ThermoCouple; Type = get(o, :tc, s.ThermoCouple.Type))
-    elseif t == PTSENSOR
-        kw[:Pt] = setfields(s.Pt; Type = get(o, :pt, s.Pt.Type),
-                                  Wiring = haskey(o, :wiring) ? wiring(o[:wiring]) : s.Pt.Wiring)
-    elseif t == POTISENSOR
-        haskey(o, :wiring) && (kw[:Poti] = setfields(s.Poti; Wiring = wiring(o[:wiring])))
-    end
-
-    # Scaling. Temperature sensors use the module's internal characteristic; others a
-    # two-point scaling (identity unless --scale is given). The scaling must always be
-    # set explicitly when the type changes or when ParseSensor did not recognise it
-    # (e.g. Gain), because compose_xml writes an empty <Scalingtype> for unknown types.
-    if haskey(o, :scale)
-        (e1, p1), (e2, p2) = o[:scale]
-        kw[:Scaling] = stScaling(SCALING_ZEROSPAN, stTwoPointScaling(e1, p1, e2, p2))
-    elseif changed_type || s.Scaling.Type == SCALING_UNKNOWN
-        kw[:Scaling] = t in (THERMOCOUPLE, PTSENSOR) ?
-            stScaling(SCALING_INTERNAL, stTwoPointScaling(0, 0, 1, 1)) :
-            stScaling(SCALING_ZEROSPAN, stTwoPointScaling(0, 0, 1, 1))
-    end
-
-    # Unit, given by its code (see the PhysUnitUsr note in `main`)
-    unit = get(o, :unit, changed_type ? get(DEFAULT_UNIT, t, nothing) : nothing)
-    if unit !== nothing
-        code = unit_code(unit)
-        code >= 0 || error("unknown unit \"$unit\"")
-        kw[:PhysUnit] = code
-        kw[:PhysUnitUsr] = ""
-    end
-    return setfields(s; kw...)
+"Keywords of `set_sensor`/`sensor_xml` for the given options."
+function sensor_kw(o)
+    names = (sensor = :type, range = :range, excitation = :excitation, bridge = :bridge,
+             wiring = :wiring, tc = :tc, pt = :pt, scale = :scale, unit = :unit)
+    return (; (names[k] => o[k] for k in SENSOR_OPTS if haskey(o, k))...)
 end
 
 "New signal settings: the current ones with the requested changes."
-function new_signal(p::stSignalParams, o, sensor::stSensor)
+function new_signal(p::stSignalParams, o)
     kw = Dict{Symbol,Any}()
     haskey(o, :rate)     && (kw[:OutputRate] = o[:rate])
     haskey(o, :filter)   && (kw[:FilterType] = o[:filter])
     haskey(o, :charact)  && (kw[:FiltCharact] = o[:charact])
     haskey(o, :freq)     && (kw[:FiltFreq] = o[:freq])
     haskey(o, :decimals) && (kw[:DecimalPlaces] = o[:decimals])
-    # the output unit follows the sensor unit
-    kw[:OutputUnit] = sensor.PhysUnit
-    kw[:OutputUnitUsr] = ""
     return setfields(p; kw...)
 end
 
@@ -146,20 +101,14 @@ function main(ip, c::Integer, o::Dict{Symbol,Any})
             println("saved: ", o[:save])
         end
 
-        sensor = parse_xml(stSensor, read_xml_section(dev, view, sensor_path(c)))
+        # sensor first (`set_sensor` also sets the signal's output unit), then the signal
         if any(k -> haskey(o, k), SENSOR_OPTS)
-            sensor = new_sensor(sensor, o)
-            # HBM_XUTIL_ComposeSensor (DLL 1.4.0.1) always writes <PhysUnitUsr>V</PhysUnitUsr>,
-            # whatever the struct holds. The unit is given by its code (PhysUnit), and the
-            # module itself reports an empty PhysUnitUsr then, so clear it.
-            xml = replace(compose_xml(sensor), r"<PhysUnitUsr>[^<]*</PhysUnitUsr>" => "<PhysUnitUsr></PhysUnitUsr>")
-            dry ? println("sensor XML:\n", xml) : write_xml_section(dev, view, sensor_path(c), xml)
+            dry ? println("sensor XML:\n", sensor_xml(dev, c; sensor_kw(o)...)) : set_sensor(dev, c; sensor_kw(o)...)
         end
-        # write the signal after the sensor: a new sensor can change the signal's unit
         signal = nothing
-        if any(k -> haskey(o, k), SIGNAL_OPTS) || any(k -> haskey(o, k), SENSOR_OPTS)
+        if any(k -> haskey(o, k), SIGNAL_OPTS)
             old = parse_xml(stSignalParams, read_xml_section(dev, view, signal_path(c)))
-            signal = new_signal(old, o, sensor)
+            signal = new_signal(old, o)
             xml = compose_xml(signal)
             dry ? println("signal XML:\n", xml) : write_xml_section(dev, view, signal_path(c), xml)
         end

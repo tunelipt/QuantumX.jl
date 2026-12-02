@@ -18,9 +18,9 @@ src/types.jl                 Julia isbits mirrors of the C structs + helpers (cs
 src/generated/               49 C enums as Julia @enum, 406 tError codes (generated, checked in)
 src/constants.jl             selected #define constants
 src/errors.jl                QXError, return-code checking (`@qx`, `_check`)
-src/api.jl                   high-level API (connect, read_xml, measure, compose_xml, set_filter, ...)
+src/api.jl                   high-level API (connect, read_xml, measure, compose_xml, set_filter, set_sensor, ...)
 src/daq.jl                   Subscription, read_block / request_block / wait_block, block decoding
-test/runtests.jl             offline tests (73); test/hardware.jl runs if QUANTUMX_TEST_IP is set
+test/runtests.jl             offline tests (97); test/hardware.jl runs if QUANTUMX_TEST_IP is set
 examples/acquire.jl          port of the help file's acquisition example
 examples/acquire_rate.jl     set output rate, record N s, CSV, restore rates
 examples/acquire_filter.jl   same with configurable filter (CLI options), restores settings
@@ -191,6 +191,18 @@ Two layers:
 - `signal_params(dev, c)` / `set_filter(dev, c; type, characteristic, freq)` (added 2026-12-02): read-modify-write
   of `stSignalParams` via `compose_xml` → `write_xml_section`, warns if the module changes the filter or the rate.
   Butterworth and Bessel accepted on an MX840.
+- `sensor_params` / `set_sensor(dev, c; type, range, excitation, bridge, wiring, tc, pt, scale, unit)` / `sensor_xml`
+  (dry run) / `channel_xml` + `restore_channel` (added 2026-12-02, verified on .219, all connectors restored byte for byte):
+  `HBM_XUTIL_ComposeSensor` maps `stTwoPointScaling(e1,p1,e2,p2)` to ZeroSpan `ElecZero = e1, ElecSpan = e2−e1,
+  PhysSpan = p2−p1`, **dropping p1**; the module computes phys = (e − ElecZero)·PhysSpan/ElecSpan, so `_zerospan`
+  moves the points to where phys = 0 (.219:8 strain gauge: (0=>100, 1=>200) and (1=>0, 3=>50) give the expected
+  values to 0.02). Without type/scale changes the module's `<Scaling>` element (e.g. Gain, which ParseSensor reports
+  as UNKNOWN) and `PhysUnitUsr` are spliced back: an unchanged sensor round-trips byte for byte. The module rounds
+  ranges up (full bridge 2 → 5 mV/V, half bridge 100 → 300, current 20 → 30 mA, voltage 5 → 10.2 V) and keeps
+  unsupported values (bridge excitation 5 V; `WARN_PAR_PARSING`); a quarter bridge (after a half bridge, range 300)
+  gave `ERR_PAR_XMLINVALID`. `set_sensor` reads back and warns per difference. The channel's `ZeroOffset/Offset`
+  (from `set_zero`, physical units) is subtracted **after** scaling (.219:8 has 0.2657) and not adjusted — warned.
+  `examples/configure.jl` now uses `set_sensor`/`sensor_xml` (its old `--scale` dropped p1 and reset Gain scalings).
 - LEDs (`set_led_mode`, `flash_led`, `examples/flash_leds.jl`; added 2026-12-01): `HBM_XCTRL_SetLedMode` LED 0 =
   module, 1..n = connectors; modes 0 normal, 1 green, 2 orange, 3 red blinking. 2026-12-01: accepted by three
   modules (192.168.0.217–219; module LED, connectors 1–8, setting a non-blinking LED to normal); whether the

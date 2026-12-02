@@ -439,8 +439,10 @@ const FILTER_TYPES = (off = FILTERTYPE_OFF, lowpass = FILTERTYPE_LOWPASS, highpa
 "Filter characteristics for [`set_filter`](@ref), by name."
 const FILTER_CHARACTS = (bessel = FILTERCHARACT_BESSEL, butterworth = FILTERCHARACT_BUTTERWORTH)
 
-_filterarg(names, x::Enum, what) = x
-_filterarg(names, x::Symbol, what) = haskey(names, x) ? names[x] :
+# option given by name (a key of the NamedTuple `names`) or directly as an enum value
+_namedarg(names, x::Enum, what) = x in values(names) ? x :
+    throw(ArgumentError("$what must be one of $(join(values(names), ", ")), got $x"))
+_namedarg(names, x::Symbol, what) = haskey(names, x) ? names[x] :
     throw(ArgumentError("$what must be one of :$(join(keys(names), ", :")), got :$x"))
 
 """
@@ -477,8 +479,8 @@ function set_filter(dev::DeviceLike, connector::Integer, channel::Integer = 1, s
                     type::Union{Symbol,FilterType} = :lowpass,
                     characteristic::Union{Nothing,Symbol,FilterCharact} = nothing,
                     freq::Union{Nothing,Real} = nothing)
-    ft = _filterarg(FILTER_TYPES, type, "filter type")
-    fc = characteristic === nothing ? nothing : _filterarg(FILTER_CHARACTS, characteristic, "filter characteristic")
+    ft = _namedarg(FILTER_TYPES, type, "filter type")
+    fc = characteristic === nothing ? nothing : _namedarg(FILTER_CHARACTS, characteristic, "filter characteristic")
     freq === nothing || freq > 0 || throw(ArgumentError("freq must be positive, got $freq"))
     path = signal_path(connector, channel, signal)
     old = parse_xml(stSignalParams, read_xml_section(dev, PARVIEW_CONNECTORPARAM, path))
@@ -495,6 +497,238 @@ function set_filter(dev::DeviceLike, connector::Integer, channel::Integer = 1, s
         @warn "the output rate changed from $(old.OutputRate) Hz to $(act.OutputRate) Hz (a low cutoff limits the rate)" connector
     return act
 end
+
+# ------------------------------------------------------------------ sensors
+
+"""
+    sensor_params(dev, connector, channel = 1) -> stSensor
+
+Read the sensor settings of a connector (type, range, bridge/thermocouple/Pt details,
+scaling, unit). `HBM_XUTIL_ParseSensor` (DLL 1.4.0.1) reports `SCALING_UNKNOWN` for a Gain
+scaling; the XML (`read_xml_section(dev, PARVIEW_CONNECTORPARAM, sensor_path(c))`) has it.
+"""
+sensor_params(dev::DeviceLike, connector::Integer, channel::Integer = 1) =
+    parse_xml(stSensor, read_xml_section(dev, PARVIEW_CONNECTORPARAM, sensor_path(connector, channel)))
+
+"Sensor types for [`set_sensor`](@ref), by name."
+const SENSOR_TYPES = (voltage = VOLTAGESENSOR, current = CURRENTSENSOR, bridge = BRIDGESENSOR,
+                      thermocouple = THERMOCOUPLE, pt = PTSENSOR, potentiometer = POTISENSOR)
+"Bridge types for [`set_sensor`](@ref), by name."
+const BRIDGE_TYPES = (full = BRIDGETYPE_FULL, half = BRIDGETYPE_HALF, quarter = BRIDGETYPE_QUARTER)
+"Thermocouple types for [`set_sensor`](@ref), by name."
+const TC_TYPES = (B = TCTYPE_B, E = TCTYPE_E, J = TCTYPE_J, K = TCTYPE_K, N = TCTYPE_N, R = TCTYPE_R,
+                  S = TCTYPE_S, T = TCTYPE_T)
+"Default unit of each sensor type, used when the type changes and no unit is given."
+const DEFAULT_SENSOR_UNITS = Dict(VOLTAGESENSOR => "V", CURRENTSENSOR => "mA", BRIDGESENSOR => "mV/V",
+                                  THERMOCOUPLE => "°C", PTSENSOR => "°C", POTISENSOR => "%")
+
+_ptarg(x::PtType) = x
+_ptarg(x::Integer) = x == 100 ? PTTYPE_100 : x == 1000 ? PTTYPE_1000 :
+    throw(ArgumentError("pt must be 100 or 1000, got $x"))
+_wiringarg(x::Wiring) = x
+_wiringarg(x::Integer) = 2 <= x <= 6 ? Wiring(x) : throw(ArgumentError("wiring must be 2..6, got $x"))
+
+"""
+    _zerospan((e1 => p1, e2 => p2)) -> stScaling
+
+Linear scaling through two points as a ZeroSpan scaling. The module's ZeroSpan has the
+physical value 0 at `ElecZero` (phys = (elec - ElecZero) · PhysSpan / ElecSpan), and
+`HBM_XUTIL_ComposeSensor` writes `ElecZero = ElectVal1`, `ElecSpan = ElectVal2 - ElectVal1`,
+`PhysSpan = PhysVal2 - PhysVal1`, dropping `PhysVal1`; so the points are moved to where the
+physical value is 0.
+"""
+function _zerospan(scale)
+    length(scale) == 2 || throw(ArgumentError("scale must be two points (e1 => p1, e2 => p2)"))
+    (e1, p1), (e2, p2) = Tuple(scale[1]), Tuple(scale[2])
+    de, dp = Float64(e2 - e1), Float64(p2 - p1)
+    de != 0 && dp != 0 ||
+        throw(ArgumentError("scale points must differ in both the electrical and the physical value"))
+    e0 = e1 - p1 * de / dp                     # electrical value where the physical value is 0
+    return stScaling(SCALING_ZEROSPAN, stTwoPointScaling(e0, 0.0, e0 + de, dp))
+end
+
+"""
+    sensor_xml(dev, connector, channel = 1; kw...) -> String
+
+The sensor XML that [`set_sensor`](@ref) would write (same keywords), without writing it.
+"""
+function sensor_xml(dev::DeviceLike, connector::Integer, channel::Integer = 1;
+                    type = nothing, range = nothing, excitation = nothing, bridge = nothing,
+                    wiring = nothing, tc = nothing, pt = nothing, scale = nothing,
+                    unit::Union{Nothing,AbstractString} = nothing)
+    # check the arguments before contacting the module
+    t = type === nothing ? nothing : _namedarg(SENSOR_TYPES, type, "sensor type")
+    br = bridge === nothing ? nothing : _namedarg(BRIDGE_TYPES, bridge, "bridge type")
+    tct = tc === nothing ? nothing : _namedarg(TC_TYPES, tc, "thermocouple type")
+    ptt = pt === nothing ? nothing : _ptarg(pt)
+    wi = wiring === nothing ? nothing : _wiringarg(wiring)
+    sc = scale === nothing ? nothing : _zerospan(scale)
+    range === nothing || range > 0 || throw(ArgumentError("range must be positive, got $range"))
+    excitation === nothing || excitation > 0 || throw(ArgumentError("excitation must be positive, got $excitation"))
+    ucode = nothing
+    if unit !== nothing
+        ucode = unit_code(unit)
+        ucode >= 0 || throw(ArgumentError("unknown unit \"$unit\" (see `unit_code`)"))
+    end
+
+    oldxml = read_xml_section(dev, PARVIEW_CONNECTORPARAM, sensor_path(connector, channel))
+    s = parse_xml(stSensor, oldxml)
+    T = something(t, s.Type)
+    T in values(SENSOR_TYPES) ||
+        throw(ArgumentError("connector $connector has sensor type $T; supported: $(join(values(SENSOR_TYPES), ", "))"))
+    changed = T != s.Type
+    misplaced(name, val, types) = val !== nothing && T ∉ types &&
+        throw(ArgumentError("`$name` does not apply to sensor type $T"))
+    misplaced(:excitation, excitation, (BRIDGESENSOR,)); misplaced(:bridge, bridge, (BRIDGESENSOR,))
+    misplaced(:tc, tc, (THERMOCOUPLE,)); misplaced(:pt, pt, (PTSENSOR,))
+    misplaced(:wiring, wiring, (BRIDGESENSOR, PTSENSOR, POTISENSOR))
+    misplaced(:range, range, (VOLTAGESENSOR, CURRENTSENSOR, BRIDGESENSOR))
+
+    kw = Dict{Symbol,Any}(:Type => T)
+    range === nothing || (kw[:MaxElecVal] = Float64(range))
+    if T == BRIDGESENSOR
+        b = s.Bridge
+        kw[:Bridge] = setfields(b; ExcitAmpl = something(excitation, b.ExcitAmpl),
+                                   BridgeType = something(br, b.BridgeType), Wiring = something(wi, b.Wiring))
+    elseif T == THERMOCOUPLE
+        kw[:ThermoCouple] = setfields(s.ThermoCouple; Type = something(tct, s.ThermoCouple.Type))
+    elseif T == PTSENSOR
+        kw[:Pt] = setfields(s.Pt; Type = something(ptt, s.Pt.Type), Wiring = something(wi, s.Pt.Wiring))
+    elseif T == POTISENSOR
+        kw[:Poti] = setfields(s.Poti; Wiring = something(wi, s.Poti.Wiring))
+    end
+    if sc !== nothing
+        kw[:Scaling] = sc
+    elseif changed      # temperature sensors: the module's characteristic; others: identity
+        kw[:Scaling] = T in (THERMOCOUPLE, PTSENSOR) ?
+            stScaling(SCALING_INTERNAL, stTwoPointScaling(0, 0, 1, 1)) :
+            stScaling(SCALING_ZEROSPAN, stTwoPointScaling(0, 0, 1, 1))
+    end
+    ucode === nothing && changed && (ucode = unit_code(DEFAULT_SENSOR_UNITS[T]))
+    ucode === nothing || (kw[:PhysUnit] = UInt32(ucode))
+
+    xml = compose_xml(setfields(s; kw...))
+    # ComposeSensor (DLL 1.4.0.1) always writes <PhysUnitUsr>V</PhysUnitUsr>. A new unit is
+    # given by its code (the module then reports an empty PhysUnitUsr); otherwise keep the
+    # module's PhysUnitUsr.
+    usr = ucode === nothing ? match(r"<PhysUnitUsr>[^<]*</PhysUnitUsr>", oldxml) : nothing
+    xml = replace(xml, r"<PhysUnitUsr>[^<]*</PhysUnitUsr>" =>
+                       usr === nothing ? "<PhysUnitUsr></PhysUnitUsr>" : usr.match)
+    if sc === nothing && !changed
+        # keep the module's scaling as it is (ParseSensor does not know e.g. Gain)
+        old = match(r"<Scaling>.*?</Scaling>"s, oldxml)
+        old === nothing || (xml = replace(xml, r"<Scaling>.*?</Scaling>"s => old.match))
+    end
+    return xml
+end
+
+"""
+    set_sensor(dev, connector, channel = 1; type, range, excitation, bridge, wiring, tc, pt,
+               scale, unit) -> stSensor
+
+Change the sensor settings of an analog input connector; only the given keywords change,
+everything else keeps its current value. Returns the settings read back.
+
+* `type` – `:voltage`, `:current`, `:bridge`, `:thermocouple`, `:pt`, `:potentiometer`
+  (or a `SensorType` value)
+* `range` – measuring range ± (`MaxElecVal`): V (voltage), mA (current), mV/V (bridge)
+* `excitation` – bridge excitation in V; `bridge` – `:full`, `:half`, `:quarter`
+* `wiring` – number of wires (bridge 4/6, Pt 3/4, potentiometer 5)
+* `tc` – thermocouple type `:B`, `:E`, `:J`, `:K`, `:N`, `:R`, `:S`, `:T`; `pt` – `100` or `1000`
+* `scale` – linear scaling through two points `(e1 => p1, e2 => p2)` (electrical => physical),
+  e.g. `(0 => 0, 10 => 250)` for 0–10 V ↦ 0–250 bar; written as a ZeroSpan scaling
+* `unit` – physical unit name as known to `unit_code` (`"V"`, `"mV/V"`, `"°C"`, `"bar"`, `"N"`, …)
+
+When the type changes and `scale`/`unit` are not given, the scaling becomes the identity
+(temperature sensors: the module's internal characteristic) and the unit the type's default
+(`DEFAULT_SENSOR_UNITS`). Otherwise the module's scaling is kept exactly as it is, including
+kinds `stSensor` cannot hold (Gain). The signal's output unit is set to the sensor unit.
+
+The module rounds ranges up to the next one it has (MX840: current 20 → 30 mA, voltage
+5 → 10.2 V) and replaces values it does not support (`WARN_PAR_PARSING`); the settings are
+read back and every difference from the request is reported in a warning.
+
+A zero offset (`set_zero`) is stored in physical units and subtracted after the scaling:
+value = scaled − Offset. It is not changed here, so after a new type, scaling or unit it no
+longer fits (a warning is printed if it is non-zero); zero the connector again.
+
+Save the connector first if you want to go back: `xml = channel_xml(dev, c)`, later
+`restore_channel(dev, c, xml)`. [`sensor_xml`](@ref) shows the XML without writing it.
+
+```julia
+set_sensor(dev, 2; type = :voltage, range = 10, scale = (0 => 0, 10 => 250), unit = "bar")
+set_sensor(dev, 5; type = :thermocouple, tc = :K)
+set_sensor(dev, 3; type = :bridge, bridge = :full, excitation = 2.5, wiring = 6, range = 5)
+```
+"""
+function set_sensor(dev::DeviceLike, connector::Integer, channel::Integer = 1; kw...)
+    view = PARVIEW_CONNECTORPARAM
+    xml = sensor_xml(dev, connector, channel; kw...)
+    rate0 = signal_params(dev, connector, channel).OutputRate
+    if any(k -> haskey(kw, k), (:type, :scale, :unit))
+        m = match(r"<ZeroOffset>.*?<Offset>([^<]*)</Offset>"s, channel_xml(dev, connector, channel))
+        off = m === nothing ? 0.0 : something(tryparse(Float64, m[1]), 0.0)
+        off != 0 && @warn "connector $connector has a zero offset of $off (old physical units, from " *
+                          "`set_zero`); it is subtracted after the new scaling too — zero the connector again" connector
+    end
+    write_xml_section(dev, view, sensor_path(connector, channel), xml)
+    s = sensor_params(dev, connector, channel)
+    _check_sensor(s, connector; kw...)
+    # the signal's output unit follows the sensor unit
+    sp = signal_params(dev, connector, channel)
+    if sp.OutputUnit != s.PhysUnit
+        sp = setfields(sp; OutputUnit = s.PhysUnit, OutputUnitUsr = "")
+        write_xml_section(dev, view, signal_path(connector, channel), compose_xml(sp))
+        sp = signal_params(dev, connector, channel)
+    end
+    sp.OutputRate != rate0 &&
+        @warn "the output rate changed from $rate0 Hz to $(sp.OutputRate) Hz" connector
+    return s
+end
+
+# Compare the requested sensor settings with those read back; the module rounds ranges up
+# (current 20 → 30 mA) and replaces values it does not support (WARN_PAR_PARSING).
+function _check_sensor(s::stSensor, connector; type = nothing, range = nothing, excitation = nothing,
+                       bridge = nothing, wiring = nothing, tc = nothing, pt = nothing, scale = nothing,
+                       unit = nothing)
+    d = Pair{Symbol,Any}[]
+    chk(name, req, act) = req == act || push!(d, name => "requested $req, module has $act")
+    type === nothing || chk(:type, _namedarg(SENSOR_TYPES, type, ""), s.Type)
+    range === nothing || chk(:range, Float64(range), s.MaxElecVal)
+    excitation === nothing || chk(:excitation, Float64(excitation), s.Bridge.ExcitAmpl)
+    bridge === nothing || chk(:bridge, _namedarg(BRIDGE_TYPES, bridge, ""), s.Bridge.BridgeType)
+    wiring === nothing || chk(:wiring, _wiringarg(wiring), s.Type == BRIDGESENSOR ? s.Bridge.Wiring :
+                                                         s.Type == PTSENSOR ? s.Pt.Wiring : s.Poti.Wiring)
+    tc === nothing || chk(:tc, _namedarg(TC_TYPES, tc, ""), s.ThermoCouple.Type)
+    pt === nothing || chk(:pt, _ptarg(pt), s.Pt.Type)
+    unit === nothing || unit_code(unit) == s.PhysUnit ||
+        push!(d, :unit => "requested $unit, module has $(unit_name(s.PhysUnit))")
+    if scale !== nothing
+        r, a = _zerospan(scale).TwoPoint, s.Scaling.TwoPoint
+        ok = s.Scaling.Type == SCALING_ZEROSPAN &&
+             all(isapprox(getfield(r, f), getfield(a, f); rtol = 1e-5, atol = 1e-9) for f in fieldnames(stTwoPointScaling))
+        ok || push!(d, :scale => "requested $r, module has $(s.Scaling)")
+    end
+    isempty(d) || @warn "the module did not take all sensor settings as requested" connector changes = d
+    return isempty(d)
+end
+
+"""
+    channel_xml(dev, connector, channel = 1) -> String
+
+The complete settings of a connector's channel (sensor, signal, zero offset, name) as XML,
+to restore them later with [`restore_channel`](@ref) (or keep them in a file).
+"""
+channel_xml(dev::DeviceLike, connector::Integer, channel::Integer = 1) =
+    read_xml_section(dev, PARVIEW_CONNECTORPARAM, channel_path(connector, channel))
+
+"""
+    restore_channel(dev, connector, xml, channel = 1)
+
+Write channel settings saved with [`channel_xml`](@ref) back (restores the connector exactly).
+"""
+restore_channel(dev::DeviceLike, connector::Integer, xml::AbstractString, channel::Integer = 1) =
+    write_xml_section(dev, PARVIEW_CONNECTORPARAM, channel_path(connector, channel), xml)
 
 "Description of the last XML parsing error (`HBM_XUTIL_GetLastXmlError`)."
 last_xml_error() = _jl(L.HBM_XUTIL_GetLastXmlError())

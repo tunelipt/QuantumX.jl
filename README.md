@@ -68,6 +68,14 @@ set_filter(dev, 3; type = :lowpass, characteristic = :butterworth, freq = 10)
 set_filter(dev, 3; type = :off)
 signal_params(dev, 3)                          # stSignalParams: OutputRate, FilterType, FiltFreq, ...
 
+# sensor of one connector; only the given settings change, the rest is kept
+xml = channel_xml(dev, 2)                      # save the connector's settings first
+set_sensor(dev, 2; type = :voltage, range = 10, scale = (0 => 0, 10 => 250), unit = "bar")
+set_sensor(dev, 5; type = :thermocouple, tc = :K)
+set_sensor(dev, 3; type = :bridge, bridge = :full, excitation = 2.5, wiring = 6, range = 5)
+sensor_params(dev, 2)                          # stSensor
+restore_channel(dev, 2, xml)                   # back to the saved settings, exactly
+
 # single values
 measure(dev, 3)                                # connector 3, signal 1, physical units (NaN if open)
 measure_all(dev)
@@ -110,6 +118,13 @@ lowpass shows up as a 5 Hz sine at full amplitude. Set the lowpass cutoff well b
 the output rate (at 25 Hz, a 10 Hz Butterworth suppressed a 60 Hz signal's alias by 57 dB, a
 10 Hz Bessel by 31 dB). A very low cutoff limits the output rate (0.5 Hz: at most 300 Hz).
 Filter delays are not corrected in the time stamps (5 Hz Bessel: ≈ 39 ms).
+
+**Sensors.** `set_sensor` reads the settings back and warns about every difference: the
+module rounds ranges up to the ones it has (bridge 2 → 5 mV/V, current 20 → 30 mA) and keeps
+its old value when it does not support one (bridge excitation 5 V on an MX840). `scale` is a
+straight line through two points `(e1 => p1, e2 => p2)`. A zero offset from `set_zero` is
+stored in physical units and subtracted after the scaling, so zero the connector again after
+changing the scaling, unit or type (`set_sensor` warns).
 
 After **lowering** an output rate, wait about 2 s before subscribing: started immediately,
 the module rejected the start time (`ERR_DAQ_TRIGTIME`) or even rebooted.

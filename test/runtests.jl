@@ -167,14 +167,42 @@ end
 end
 
 @testset "filter arguments" begin
-    @test Q._filterarg(Q.FILTER_TYPES, :lowpass, "") == FILTERTYPE_LOWPASS
-    @test Q._filterarg(Q.FILTER_TYPES, :off, "") == FILTERTYPE_OFF
-    @test Q._filterarg(Q.FILTER_CHARACTS, :butterworth, "") == FILTERCHARACT_BUTTERWORTH
-    @test Q._filterarg(Q.FILTER_CHARACTS, FILTERCHARACT_BESSEL, "") == FILTERCHARACT_BESSEL
+    @test Q._namedarg(Q.FILTER_TYPES, :lowpass, "") == FILTERTYPE_LOWPASS
+    @test Q._namedarg(Q.FILTER_TYPES, :off, "") == FILTERTYPE_OFF
+    @test Q._namedarg(Q.FILTER_CHARACTS, :butterworth, "") == FILTERCHARACT_BUTTERWORTH
+    @test Q._namedarg(Q.FILTER_CHARACTS, FILTERCHARACT_BESSEL, "") == FILTERCHARACT_BESSEL
     # checked before the module is contacted
     @test_throws ArgumentError set_filter(UInt64(0), 1; type = :bandpass)
     @test_throws ArgumentError set_filter(UInt64(0), 1; characteristic = :chebyshev)
     @test_throws ArgumentError set_filter(UInt64(0), 1; freq = 0)
+end
+
+@testset "sensor arguments" begin
+    # two-point scaling → ZeroSpan with the physical zero at ElecZero, through ComposeSensor
+    for (scale, pts) in (((0 => 0, 10 => 250), [(0, 0), (10, 250), (4, 100)]),
+                         ((0 => 100, 1 => 200), [(0, 100), (1, 200), (-1, 0)]),
+                         ((4 => 0, 20 => 100), [(4, 0), (20, 100), (12, 50)]),
+                         ((0 => 10, 10 => -10), [(0, 10), (10, -10), (5, 0)]))
+        xml = compose_xml(stSensor(Type = VOLTAGESENSOR, MaxElecVal = 10, PhysUnit = 1100,
+                                   Scaling = Q._zerospan(scale)))
+        ez, es, ps = (parse(Float64, match(Regex("<$t>([^<]*)</$t>"), xml)[1]) for t in ("ElecZero", "ElecSpan", "PhysSpan"))
+        for (e, p) in pts
+            @test (e - ez) * ps / es ≈ p atol = 1e-9
+        end
+    end
+    @test_throws ArgumentError Q._zerospan((0 => 0, 0 => 1))
+    @test_throws ArgumentError Q._zerospan((0 => 1, 1 => 1))
+    @test Q._namedarg(Q.SENSOR_TYPES, :bridge, "") == BRIDGESENSOR
+    @test Q._ptarg(1000) == PTTYPE_1000 && Q._wiringarg(4) == WIRING_4
+    # checked before the module is contacted
+    @test_throws ArgumentError set_sensor(UInt64(0), 1; type = :lvdt)
+    @test_throws ArgumentError set_sensor(UInt64(0), 1; bridge = :double)
+    @test_throws ArgumentError set_sensor(UInt64(0), 1; tc = :X)
+    @test_throws ArgumentError set_sensor(UInt64(0), 1; pt = 500)
+    @test_throws ArgumentError set_sensor(UInt64(0), 1; wiring = 7)
+    @test_throws ArgumentError set_sensor(UInt64(0), 1; range = -1)
+    @test_throws ArgumentError set_sensor(UInt64(0), 1; unit = "furlongs/fortnight")
+    @test_throws ArgumentError set_sensor(UInt64(0), 1; type = LVDTSENSOR)
 end
 
 if haskey(ENV, "QUANTUMX_TEST_IP")
