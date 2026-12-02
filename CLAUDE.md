@@ -154,7 +154,8 @@ Two layers:
   (≤ 0.022 samples); first time stamps == t0 on both. With .217:2 at its original Bessel 5 Hz the signal arrives
   39.2 ms later (amplitude ×0.6) while the time stamps stay at t0: the modules do **not** compensate filter delay,
   so channels compared in time need identical filters. Yesterday's 50 Hz stamp offsets (−9.8/−7.3 ms) were not
-  reproduced. .218 not tested with the signal (all its connectors carry sensors).
+  reproduced. Same day with .218:8 (Pt-100 connector temporarily set to voltage) as well: .217 and .218 lag the
+  master by 0.3–1.2 µs at 50–19200 Hz (≤ 0.024 samples) — all three modules sample in sync.
 - **Teardown race in the DLL** (2026-12-01): closing several subscriptions/triggers/connections in quick succession
   made julia.exe abort in ~30–50 % of runs (3 modules, 600 Hz): msvcrt `_purecall` on an HBM_QX_Framework worker
   thread (pthreadVC2), exception 0xC0000002 — Git Bash shows exit code 127. Fixed by a 0.1 s pause (`settle` keyword)
